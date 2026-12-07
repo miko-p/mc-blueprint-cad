@@ -77,7 +77,7 @@ npm run tauri build
 ```
 
 ### 连接 AI MCP Server
-打开客户端后，点击右上角 **「AI ▾ → AI MCP 实时桥接与日志」** 复制配置，或将以下配置写入你的 MCP 客户端（确保路径指向本仓库的 `mcp-server/index.mjs`）：
+打开客户端后，将以下配置写入你的 MCP 客户端（确保路径指向本仓库的 `mcp-server/index.mjs`）：
 
 ```json
 {
