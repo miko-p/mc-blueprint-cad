@@ -14,8 +14,10 @@ import {
 } from "../blockStates";
 import { DEFAULT_DATUMS, DatumPlane, planeToWorld, worldToPlane } from "../datum";
 import {
+  ERASE_MARKER,
   createDefaultFeature,
   evaluateParametricFeature,
+  evaluateUnifiedLayer,
 } from "../parametric";
 import {
   BUILTIN_PREFABS,
@@ -40,8 +42,12 @@ import { EXTRA_STARTER_TEMPLATES } from "../templates";
 import {
   applySymmetry2D,
   extrudePlanePoints,
+  rasterizeArch,
+  rasterizeBezierCurve,
   rasterizeCircle,
+  rasterizeEllipse,
   rasterizeLine,
+  rasterizePolygon,
   rasterizeRect,
 } from "../sketchAlgorithms";
 import { LayerMeta, compositeLayers, coordKey } from "../voxelEngine";
@@ -1049,5 +1055,188 @@ describe("V1.3: Same-Color Texture Randomizer, Planar Wand, Box Fine-Tune, Array
     expect(html).toContain("<!DOCTYPE html>");
     expect(html).toContain("GothicArch");
     expect(html).toContain("<svg");
+  });
+});
+
+describe("v1.4.0 SolidWorks Unified Layer & Engineering Features", () => {
+  it("rasterizes ellipse, polygon, arch, and bezier curves without gaps", () => {
+    const el = rasterizeEllipse(0, 0, 6, 3, false);
+    expect(el.length).toBeGreaterThan(16);
+
+    const hex = rasterizePolygon(0, 0, 5, 6, 0, true);
+    expect(hex.length).toBeGreaterThan(40);
+
+    const archHollow = rasterizeArch(-4, 0, 4, 6, "semicircle", false);
+    const archFilled = rasterizeArch(-4, 0, 4, 6, "pointed", true);
+    expect(archHollow.length).toBeGreaterThan(12);
+    expect(archFilled.length).toBeGreaterThan(archHollow.length);
+
+    const bez = rasterizeBezierCurve({ u: -6, v: 0 }, { u: 0, v: 6 }, { u: 6, v: 0 }, false);
+    expect(bez.length).toBeGreaterThanOrEqual(13);
+  });
+
+  it("evaluates unified hybrid layers: manual voxels + features + erase override + bake", () => {
+    const dY = DEFAULT_DATUMS[0];
+    const feat = createDefaultFeature("rect", dY, "minecraft:stone_bricks", "extrude");
+    feat.u0 = 0;
+    feat.v0 = 0;
+    feat.u1 = 2;
+    feat.v1 = 2;
+    feat.filled = true;
+    feat.extrudeHeight = 2;
+
+    const manual: Record<string, string> = {
+      [coordKey(10, 0, 10)]: "minecraft:oak_planks",
+      [coordKey(1, 0, 1)]: ERASE_MARKER,
+    };
+
+    const evaluated = evaluateUnifiedLayer(manual, [feat]);
+    expect(evaluated[coordKey(10, 0, 10)]).toBe("minecraft:oak_planks");
+    expect(evaluated[coordKey(0, 0, 0)]).toBe("minecraft:stone_bricks");
+    expect(evaluated[coordKey(1, 0, 1)]).toBeUndefined();
+
+    // Verify store bakeLayerFeatures merges everything cleanly
+    useEditorStore.getState().newProject();
+    const lid = useEditorStore.getState().activeLayerId;
+    useEditorStore.getState().applyVoxelBatch([{ x: 10, y: 0, z: 10 }], "minecraft:oak_planks", "Manual");
+    useEditorStore.getState().addParametricFeature(lid, feat);
+    useEditorStore.getState().bakeLayerFeatures(lid);
+    const after = useEditorStore.getState();
+    expect(after.layerFeatures[lid]).toHaveLength(0);
+    expect(after.layerVoxels[lid][coordKey(10, 0, 10)]).toBe("minecraft:oak_planks");
+    expect(after.layerVoxels[lid][coordKey(0, 0, 0)]).toBe("minecraft:stone_bricks");
+  });
+
+  it("evaluates Draft Extrude, Revolve, Loft, Sweep, and Chinese Roof Curve", () => {
+    const dY = DEFAULT_DATUMS[0];
+
+    const draft = createDefaultFeature("rect", dY, "minecraft:stone_bricks", "extrude");
+    draft.u0 = -4;
+    draft.v0 = -4;
+    draft.u1 = 4;
+    draft.v1 = 4;
+    draft.filled = true;
+    draft.extrudeHeight = 5;
+    draft.draftPerStep = -0.15;
+    const draftPts = evaluateParametricFeature(draft);
+    expect(draftPts.length).toBeGreaterThan(100);
+
+    const rev = createDefaultFeature("line", DEFAULT_DATUMS[1], "minecraft:quartz_block", "revolve");
+    rev.u0 = 3;
+    rev.v0 = 0;
+    rev.u1 = 3;
+    rev.v1 = 4;
+    rev.revolveAxis = "Y";
+    rev.revolveAngleDeg = 360;
+    expect(evaluateParametricFeature(rev).length).toBeGreaterThan(40);
+
+    const loft = createDefaultFeature("rect", dY, "minecraft:deepslate_bricks", "loft");
+    loft.u0 = -4;
+    loft.v0 = -4;
+    loft.u1 = 4;
+    loft.v1 = 4;
+    loft.loftTopShape = "circle";
+    loft.loftTopScale = 0.5;
+    loft.extrudeHeight = 6;
+    expect(evaluateParametricFeature(loft).length).toBeGreaterThan(60);
+
+    const sweep = createDefaultFeature("bezier", dY, "minecraft:oak_planks", "sweep");
+    sweep.u0 = -4;
+    sweep.v0 = 0;
+    sweep.u1 = 4;
+    sweep.v1 = 0;
+    sweep.ctrlU = 0;
+    sweep.ctrlV = 4;
+    sweep.sweepProfileRadius = 1;
+    expect(evaluateParametricFeature(sweep).length).toBeGreaterThan(20);
+
+    const roof = createDefaultFeature("rect", dY, "minecraft:deepslate_tiles", "roof_curve");
+    roof.u0 = -5;
+    roof.v0 = -5;
+    roof.u1 = 5;
+    roof.v1 = 5;
+    roof.extrudeHeight = 6;
+    roof.roofLayout = "pyramidal";
+    roof.roofCurvePreset = "juzhe";
+    roof.roofCornerLift = 2;
+    roof.roofRidgeBlock = "minecraft:stone_bricks";
+    const roofMap = evaluateUnifiedLayer({}, [roof]);
+    const values = Object.values(roofMap);
+    expect(values).toContain("minecraft:deepslate_tiles");
+    expect(values).toContain("minecraft:stone_bricks");
+  });
+
+  it("applies Shell, Chamfer, 4-Quadrant Radial Mirror (with stair facing), and Pattern to manual voxels", () => {
+    const dY = DEFAULT_DATUMS[0];
+    // Solid 5x5x5 cube -> Shell hollowing
+    const solid: Record<string, string> = {};
+    for (let x = 0; x < 5; x++) {
+      for (let y = 0; y < 5; y++) {
+        for (let z = 0; z < 5; z++) {
+          solid[coordKey(x, y, z)] = "minecraft:stone";
+        }
+      }
+    }
+    const shell = createDefaultFeature("rect", dY, "minecraft:stone", "shell");
+    shell.shellThickness = 1;
+    shell.shellOpenBottom = true;
+    const shelled = evaluateUnifiedLayer(solid, [shell]);
+    expect(Object.keys(shelled).length).toBeLessThan(125);
+    expect(shelled[coordKey(2, 2, 2)]).toBeUndefined(); // interior hollowed
+    expect(shelled[coordKey(2, 0, 2)]).toBeUndefined(); // bottom open
+
+    const chamfer = createDefaultFeature("rect", dY, "minecraft:stone", "chamfer_fillet");
+    chamfer.bevelMode = "chamfer";
+    chamfer.bevelRadius = 2;
+    chamfer.bevelEdges = "vertical";
+    const chamfered = evaluateUnifiedLayer(solid, [chamfer]);
+    expect(chamfered[coordKey(0, 2, 0)]).toBeUndefined(); // corner cut
+
+    // 4-Quadrant Mirror on a single stair voxel at (2, 0, -3) facing north
+    const quadrant: Record<string, string> = {
+      [coordKey(2, 0, -3)]: "minecraft:oak_stairs[facing=north,half=bottom]",
+    };
+    const radial4 = createDefaultFeature("rect", dY, "minecraft:stone", "mirror");
+    radial4.mirrorMode = "radial4";
+    radial4.mirrorCenterX = 0;
+    radial4.mirrorCenterZ = 0;
+    const mirrored = evaluateUnifiedLayer(quadrant, [radial4]);
+    expect(Object.keys(mirrored)).toHaveLength(4);
+    expect(mirrored[coordKey(3, 0, 2)]).toBe("minecraft:oak_stairs[facing=east,half=bottom]");
+    expect(mirrored[coordKey(-2, 0, 3)]).toBe("minecraft:oak_stairs[facing=south,half=bottom]");
+    expect(mirrored[coordKey(-3, 0, -2)]).toBe("minecraft:oak_stairs[facing=west,half=bottom]");
+
+    // Linear 3D Pattern
+    const pat = createDefaultFeature("rect", dY, "minecraft:stone", "pattern");
+    pat.patternMode = "linear";
+    pat.patternCount = 3;
+    pat.patternStepX = 10;
+    pat.patternStepY = 0;
+    pat.patternStepZ = 0;
+    const patterned = evaluateUnifiedLayer(quadrant, [pat]);
+    expect(patterned[coordKey(12, 0, -3)]).toBeDefined();
+    expect(patterned[coordKey(22, 0, -3)]).toBeDefined();
+  });
+
+  it("allows MCP add_or_update_feature on regular unified layers + bake_layer_features", async () => {
+    useEditorStore.getState().newProject();
+    const res1 = await executeMcpTool("add_or_update_feature", {
+      name: "MCP举折屋顶",
+      operation: "roof_curve",
+      u0: -4,
+      v0: -4,
+      u1: 4,
+      v1: 4,
+      extrudeHeight: 5,
+      roofLayout: "pyramidal",
+      roofCurvePreset: "juzhe",
+      blockState: "minecraft:deepslate_tiles",
+    });
+    expect(res1.ok).toBe(true);
+
+    const res2 = await executeMcpTool("bake_layer_features", {});
+    expect(res2.ok).toBe(true);
+    const data = res2.data as { bakedBlocks: number };
+    expect(data.bakedBlocks).toBeGreaterThan(50);
   });
 });

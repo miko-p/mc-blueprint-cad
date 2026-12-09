@@ -1,6 +1,6 @@
 [package]
 name = "mc-blueprint-cad"
-version = "1.3.1"
+version = "1.4.0"
 description = "Minecraft Blueprint Engineering CAD Desktop Client"
 authors = ["MC-BluePrint CAD"]
 edition = "2021"

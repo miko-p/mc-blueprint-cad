@@ -1,19 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Activity,
   Bot,
   Box,
   ChevronDown,
-  ClipboardList,
   Columns2,
-  Dices,
   Dna,
   Download,
-  FileImage,
   FilePlus2,
   FolderOpen,
   Grid2x2,
-  Hammer,
   HelpCircle,
   History,
   Image as ImageIcon,
@@ -21,12 +16,10 @@ import {
   PanelLeft,
   PanelRight,
   Redo2,
-  RefreshCw,
   Save,
   Sparkles,
   Undo2,
   Upload,
-  Wrench,
 } from "lucide-react";
 import { RenderStyle } from "../core/mesher";
 import { ViewLayout, useEditorStore } from "../store/editorStore";
@@ -42,7 +35,7 @@ interface ToolbarProps {
   aiBridgeEnabled: boolean;
 }
 
-type OpenMenu = null | "file" | "render" | "tools" | "ai";
+type OpenMenu = null | "file" | "render" | "ai";
 
 export const Toolbar: React.FC<ToolbarProps> = ({
   onOpenProject,
@@ -72,13 +65,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const resourcePack = useEditorStore((s) => s.resourcePack);
   const setShowResourceModal = useEditorStore((s) => s.setShowResourceModal);
   const setShowExportModal = useEditorStore((s) => s.setShowExportModal);
-  const setShowBomModal = useEditorStore((s) => s.setShowBomModal);
   const setShowStyleModal = useEditorStore((s) => s.setShowStyleModal);
-  const setShowReplaceModal = useEditorStore((s) => s.setShowReplaceModal);
-  const setShowRandomizeModal = useEditorStore((s) => s.setShowRandomizeModal);
-  const setShowHealthModal = useEditorStore((s) => s.setShowHealthModal);
-  const setShowGeneratorModal = useEditorStore((s) => s.setShowGeneratorModal);
-  const setShowPosterModal = useEditorStore((s) => s.setShowPosterModal);
   const activeStyleDnaId = useEditorStore((s) => s.activeStyleDnaId);
   const recentProjectPaths = useEditorStore((s) => s.recentProjectPaths);
   const showLeftSidebar = useEditorStore((s) => s.showLeftSidebar);
@@ -337,92 +324,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </div>
       </div>
 
-      {/* Right Zone: Tools Menu + AI Menu + Resource Pack + Export CTA + Help + Right Sidebar Toggle */}
+      {/* Right Zone: AI Menu + Resource Pack + Export CTA + Help + Right Sidebar Toggle */}
       <div className="flex items-center gap-1.5 shrink-0">
-        {/* Tools Dropdown */}
-        <div className="relative">
-          <button
-            onClick={() => toggleMenu("tools")}
-            className={`flex items-center gap-1 px-2.5 py-1 text-xs rounded border transition ${
-              openMenu === "tools"
-                ? "bg-slate-800 border-sky-400/50 text-sky-200"
-                : "bg-slate-900/80 border-slate-800 hover:border-slate-700 text-slate-200"
-            }`}
-          >
-            <Wrench className="w-3.5 h-3.5 text-amber-400" />
-            <span>工具箱</span>
-            <ChevronDown className="w-3 h-3 text-slate-400" />
-          </button>
-
-          {openMenu === "tools" && (
-            <div className="absolute right-0 top-full mt-1.5 w-60 bg-[#0f172a] border border-slate-700 rounded-lg shadow-2xl z-50 py-1.5 text-xs">
-              <button
-                onClick={() => {
-                  setOpenMenu(null);
-                  setShowGeneratorModal(true);
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2.5 text-slate-200 hover:bg-amber-500/15 hover:text-amber-200"
-              >
-                <Hammer className="w-3.5 h-3.5 text-amber-400" />
-                <span>建筑构件生成器（屋顶/拱门/树）</span>
-              </button>
-              <button
-                onClick={() => {
-                  setOpenMenu(null);
-                  setShowRandomizeModal(true);
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2.5 text-slate-200 hover:bg-teal-500/15 hover:text-teal-200"
-              >
-                <Dices className="w-3.5 h-3.5 text-teal-400" />
-                <span>同色系墙体材质随机化</span>
-              </button>
-              <button
-                onClick={() => {
-                  setOpenMenu(null);
-                  setShowReplaceModal(true);
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2.5 text-slate-200 hover:bg-sky-500/15 hover:text-sky-200"
-              >
-                <RefreshCw className="w-3.5 h-3.5 text-amber-300" />
-                <span>批量替换方块材质</span>
-              </button>
-
-              <div className="my-1 border-t border-slate-800" />
-
-              <button
-                onClick={() => {
-                  setOpenMenu(null);
-                  setShowHealthModal(true);
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2.5 text-slate-200 hover:bg-emerald-500/15 hover:text-emerald-200"
-              >
-                <Activity className="w-3.5 h-3.5 text-emerald-400" />
-                <span>3D 建筑结构与美学体检</span>
-              </button>
-              <button
-                onClick={() => {
-                  setOpenMenu(null);
-                  setShowBomModal(true);
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2.5 text-slate-200 hover:bg-sky-500/15 hover:text-sky-200"
-              >
-                <ClipboardList className="w-3.5 h-3.5 text-sky-400" />
-                <span>BOM 工程材料清单</span>
-              </button>
-              <button
-                onClick={() => {
-                  setOpenMenu(null);
-                  setShowPosterModal(true);
-                }}
-                className="w-full px-3 py-2 flex items-center gap-2.5 text-slate-200 hover:bg-sky-500/15 hover:text-sky-200"
-              >
-                <FileImage className="w-3.5 h-3.5 text-sky-300" />
-                <span>高清工程海报 / 分层施工图册</span>
-              </button>
-            </div>
-          )}
-        </div>
-
         {/* AI Dropdown */}
         <div className="relative">
           <button

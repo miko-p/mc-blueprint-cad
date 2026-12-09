@@ -1,6 +1,6 @@
 # 更新日志与开发历程 (CHANGELOG)
 
-本文档完整记录 **MC-BluePrint CAD** 从零搭建到 `v1.3.1` 的核心开发流程、架构演进与每个版本的功能交付。
+本文档完整记录 **MC-BluePrint CAD** 从零搭建到 `v1.4.0` 的核心开发流程、架构演进与每个版本的功能交付。
 
 ---
 
@@ -13,9 +13,26 @@ flowchart LR
     V12["v1.2.0\n真人建筑风格DNA学习\n3D框选魔棒Gizmo与夜景发光"]
     V13["v1.3.0\nCIELAB同色材质随机化\n零盲区框选/阵列/镜像/生成器/海报"]
     V131["v1.3.1\nBlender/Figma极简界面重构\n侧边栏折叠与F1专注画布"]
+    V140["v1.4.0\n统一混合图层 & SolidWorks全套\nCommandManager Ribbon与屋顶弧线"]
 
-    V10 --> V11 --> V12 --> V13 --> V131
+    V10 --> V11 --> V12 --> V13 --> V131 --> V140
 ```
+
+---
+
+## [1.4.0] - 2026-12-09 — 统一混合图层与 SolidWorks 全套工程套件
+
+围绕“取消图层类型分裂、补齐 SolidWorks 工业建模与中式屋顶弧线能力”进行底层与界面全面升级：
+- **统一混合图层架构**（[parametric.ts](src/core/parametric.ts)、[voxelEngine.ts](src/core/voxelEngine.ts)、[editorStore.ts](src/store/editorStore.ts)）：
+  - 彻底取消「体素层 / 参数层」二元分裂，合并为单一混合图层；每层同时支持直接手绘/导入体素、手绘擦除覆盖（`ERASE_MARKER`）与实时 SolidWorks 特征树，并支持一键「烘培特征到体素 (Bake)」；旧版 `.mcbcad` 工程无缝向下兼容。
+- **SolidWorks 顶部 CommandManager Ribbon & 4 页签属性栏**（[CommandRibbon.tsx](src/components/CommandRibbon.tsx)、[FeaturePropertyPanel.tsx](src/components/FeaturePropertyPanel.tsx)、[RightPanel.tsx](src/components/RightPanel.tsx)）：
+  - 顶部新增可折叠 5 分页 Ribbon 命令区（`草图` / `特征` / `曲面屋顶` / `修饰与阵列` / `评估与视图`）；右侧栏精简为 `方块 | 特征 | 组件 | 底图` 4 页签。
+- **2D 草图与 SolidWorks 3D 建模特征全套**：
+  - **2D 草图扩展**（[sketchAlgorithms.ts](src/core/sketchAlgorithms.ts)、[Viewport2D.tsx](src/components/Viewport2D.tsx)）：新增椭圆、多边形（3–16 边）、拱门（半圆/哥特尖拱/平缓弧拱）、二次贝塞尔弧，支持开启「参数特征模式」直绘。
+  - **生成式 3D 特征**：拔模斜拉伸（`extrude` + `draftPerStep`）、旋转凸台/切除（`revolve` / `revolve_cut`）、放样过渡（`loft`）、路径扫描（`sweep`）与全能 **屋顶弧线（`roof_curve`）**（支持四角攒尖/庑殿/双坡/单坡，内置中式举折凹弧、悬链线、抛物线、穹顶、洋葱顶、自定义贝塞尔 + 四角飞檐起翘与实时 SVG 截面预览）。
+  - **整层修饰特征（同时作用于手绘体素与参数特征）**：抽壳（`shell`）、倒角/倒圆角（`chamfer_fillet`）、实时镜像/4象限旋转对称（`mirror`/`radial4`，自动旋转楼梯与原木朝向）、3D 特征阵列（`pattern`）。
+- **3D 剖面视图与工程测距尺**（[Viewport3D.tsx](src/components/Viewport3D.tsx)）：支持 X/Y/Z 三轴实时剖面（含半透明剖切面与反向切换）及 3D 测距尺（实时显示 `ΔX/ΔY/ΔZ`、包围盒尺寸、直线距离与仰角）。
+- **MCP Server v1.4.0**（[mcpExecutor.ts](src/core/mcpExecutor.ts)、[mcp-server/index.mjs](mcp-server/index.mjs)）：扩展至 **25 个工具**，全面同步新 SolidWorks 参数并新增 `bake_layer_features`。
 
 ---
 

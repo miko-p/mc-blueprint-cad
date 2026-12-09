@@ -129,10 +129,10 @@ function buildChinesePavilionTemplate(): StarterTemplate {
       { ...DEFAULT_DATUMS[2] },
     ],
     layers: [
-      { id: "pav-base", name: "石材台基层", kind: "voxel", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
-      { id: "pav-pillars", name: "梁柱结构层", kind: "voxel", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
-      { id: "pav-roof", name: "飞檐攒尖屋顶层", kind: "voxel", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
-      { id: "pav-decor", name: "灯笼与石桌装饰层", kind: "voxel", visible: true, locked: false, ghostXRay: false, blendMode: "fill_air" },
+      { id: "pav-base", name: "石材台基层", kind: "unified", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
+      { id: "pav-pillars", name: "梁柱结构层", kind: "unified", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
+      { id: "pav-roof", name: "飞檐攒尖屋顶层", kind: "unified", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
+      { id: "pav-decor", name: "灯笼与石桌装饰层", kind: "unified", visible: true, locked: false, ghostXRay: false, blendMode: "fill_air" },
     ],
     layerVoxels: {
       "pav-base": base,
@@ -375,8 +375,8 @@ function buildGlassDomeTemplate(): StarterTemplate {
       { ...DEFAULT_DATUMS[2] },
     ],
     layers: [
-      { id: "dome-garden", name: "温室花坛地面层", kind: "voxel", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
-      { id: "dome-param", name: "参数化穹顶与柱廊层", kind: "parametric", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
+      { id: "dome-garden", name: "温室花坛地面层", kind: "unified", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
+      { id: "dome-param", name: "参数化穹顶与柱廊层", kind: "unified", visible: true, locked: false, ghostXRay: false, blendMode: "overwrite" },
     ],
     layerVoxels: {
       "dome-garden": garden,

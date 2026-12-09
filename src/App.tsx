@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toolbar } from "./components/Toolbar";
+import { CommandRibbon } from "./components/CommandRibbon";
 import { LeftSidebar } from "./components/LeftSidebar";
 import { RightPanel } from "./components/RightPanel";
 import { Viewport2D } from "./components/Viewport2D";
@@ -414,6 +415,8 @@ export const App: React.FC = () => {
         onOpenAiBridge={() => setShowAiBridge(true)}
         aiBridgeEnabled={bridgeStatus?.enabled ?? true}
       />
+
+      <CommandRibbon />
 
       {hasAutosave && (
         <div className="bg-amber-950/75 border-b border-amber-500/40 px-4 py-1.5 flex items-center justify-between gap-3 text-xs text-amber-200 shrink-0">

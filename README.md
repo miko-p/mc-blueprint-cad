@@ -4,9 +4,9 @@
 
 **Minecraft 方块工程制图桌面客户端（MC 26.3 · AI MCP · 3D 体素 CAD）**
 
-[![Version](https://img.shields.io/badge/Version-v1.3.1-0ea5e9?style=flat-square)](https://github.com/miko-p/mc-blueprint-cad/releases)
+[![Version](https://img.shields.io/badge/Version-v1.4.0-0ea5e9?style=flat-square)](https://github.com/miko-p/mc-blueprint-cad/releases)
 [![Minecraft](https://img.shields.io/badge/Minecraft-26.3%20(DataVersion%205023)-10b981?style=flat-square)](https://github.com/miko-p/mc-blueprint-cad)
-[![MCP](https://img.shields.io/badge/MCP%20Server-24%20Tools-8b5cf6?style=flat-square)](mcp-server/index.mjs)
+[![MCP](https://img.shields.io/badge/MCP%20Server-25%20Tools-8b5cf6?style=flat-square)](mcp-server/index.mjs)
 [![Stack](https://img.shields.io/badge/Tauri%20v2-React%20%2B%20Three.js%20%2B%20Rust-f59e0b?style=flat-square)](src-tauri/Cargo.toml)
 
 融合 **AutoCAD 精确制图**、**Photoshop 非破坏性图层**、**SolidWorks 基准面与参数化特征**、**Blender 极简 3D 操控** 与 **AI MCP 实时建筑协同** 的专业级《我的世界》蓝图工程制图工作台。
@@ -19,12 +19,13 @@
 
 ## 核心亮点
 
-### 1. AI MCP 实时协同 & 真人建筑 DNA 逆向学习（24 个工具）
+### 1. AI MCP 实时协同 & 真人建筑 DNA 逆向学习（25 个工具）
 - **零依赖内置 MCP Server**（[mcp-server/index.mjs](mcp-server/index.mjs)）：支持 Antigravity、Claude Desktop、Cursor 等任意 MCP 客户端直接驱动桌面端画布，实现分阶段建造、ASCII 切片检查、多视角 3D/2D PNG 视觉自检与自动纠偏。
 - **真人风格 DNA 逆向学习引擎**：导入任意真人建筑大师的 `.litematic` / `.nbt` 蓝图，自动提取三轴尺度、推断层高、60-30-10 色板比例、亚方块微雕密度（楼梯/半砖/石墙占比）与 Top 3D 邻接微雕工法。
 - **AI 建筑大师规划规则库**：内置人物尺度（史蒂夫 1.8 格基准）、三层进深浮雕法则、MC 26.3 方块 ID 规范与施工闭环规则，支持自由开关、自定义规则与一键导出提示词。
 
 ### 2. Blender/Figma 风格极简界面 & 工业级 3D 操控
+- **统一混合图层 & SolidWorks CommandManager 建模套件**：所有图层均同时支持手绘体素与 SolidWorks 特征树（可一键烘培 Bake）；顶部可折叠 5 分页 Ribbon 命令栏内置 **旋转凸台/切除、放样(Loft)、路径扫描(Sweep)、拔模拉伸、屋顶弧线(中式举折飞檐/悬链/穹顶/贝塞尔 + 实时 SVG 预览)、抽壳(Shell)、倒角/倒圆角、4象限实时对称、X/Y/Z 3D 剖面视图与 3D 工程测距尺**。
 - **清爽可折叠工作区**：顶部单行分组菜单栏、3D 视口左边缘竖排图标条、右上紧凑 `对称 ▾` / `视角 ▾` 胶囊与 `F1` 一键专注画布模式；纯 3D 视图自动隐藏 2D 专属草图工具。
 - **零盲区 3D 框选**：支持拖拽拉框与跨视角两点框选（空气/柱间空隙自动基准面落点），选中后可拖动包围盒 **6 面红/绿/蓝伸缩手柄** 或展开 **边界微调抽屉（含一键贴合方块 Trim）**。
 - **魔棒选件 & 面选墙体**：一键选中整块连通部件或整面同材质墙/地板，支持交互式 **RGB 三轴平移与 `Alt + 拖动` 克隆**、原地 90° 旋转/镜像、线性阵列与 360° 环形阵列。
@@ -45,7 +46,7 @@
 
 ```mermaid
 flowchart LR
-    AI["AI 客户端 (Antigravity / Claude / Cursor)"] <-- "stdio JSON-RPC 2.0\n(24 Tools · Prompts · Resources)" --> MCP["mcp-server/index.mjs"]
+    AI["AI 客户端 (Antigravity / Claude / Cursor)"] <-- "stdio JSON-RPC 2.0\n(25 Tools · Prompts · Resources)" --> MCP["mcp-server/index.mjs"]
     MCP <-- "HTTP Localhost Bridge\n127.0.0.1:17420" --> RUST["Tauri Rust 后端\nLitematic/SCHEM/NBT/JAR/单实例/自动备份"]
     RUST <--> UI["React + Three.js CAD 前端\n2D/3D双视口 · 图层栈 · 参数化 · 选件随机化"]
 ```
@@ -55,7 +56,7 @@ flowchart LR
 ## 快速开始
 
 ### 方式 A：直接下载 Windows 客户端（推荐）
-前往 [GitHub Releases](https://github.com/miko-p/mc-blueprint-cad/releases) 下载最新 **`MC-BluePrint CAD_1.3.1_x64-setup.exe`** 安装包（或免安装版 `mc-blueprint-cad.exe`）。
+前往 [GitHub Releases](https://github.com/miko-p/mc-blueprint-cad/releases) 下载最新 **`MC-BluePrint CAD_1.4.0_x64-setup.exe`** 安装包（或免安装版 `mc-blueprint-cad.exe`）。
 
 ### 方式 B：从源码构建运行
 ```powershell

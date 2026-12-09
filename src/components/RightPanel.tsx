@@ -1,28 +1,19 @@
 import React, { useMemo, useState } from "react";
 import {
   Boxes,
-  Circle,
   ClipboardPaste,
   Compass,
   Copy,
-  Cpu,
-  Eraser,
   Eye,
   EyeOff,
   FlipHorizontal2,
   FlipVertical2,
   ImagePlus,
-  Minus,
-  MousePointerSquareDashed,
-  Pencil,
-  Pipette,
   Plus,
   RotateCw,
   Scissors,
   Search,
   Sparkles,
-  Square,
-  SquareDashed,
   Star,
   Trash2,
 } from "lucide-react";
@@ -32,8 +23,6 @@ import {
   getBlockDef,
 } from "../core/blocks";
 import { AxisDir, FacingDir, HalfType, SlabType } from "../core/blockStates";
-import { DatumAxis } from "../core/datum";
-import { ArrayMode, FeatureOperation, FeatureShape } from "../core/parametric";
 import {
   isTauriRuntime,
   loadReferenceImage,
@@ -41,7 +30,8 @@ import {
   pickReferenceImageDialog,
 } from "../core/tauriBridge";
 import { CompositeWorld } from "../core/voxelEngine";
-import { CadTool, useEditorStore } from "../store/editorStore";
+import { RightPanelTab, useEditorStore } from "../store/editorStore";
+import { FeaturePropertyPanel } from "./FeaturePropertyPanel";
 
 interface RightPanelProps {
   composite: CompositeWorld;
@@ -63,13 +53,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
   const clearActiveDatumSlice = useEditorStore((s) => s.clearActiveDatumSlice);
   const resourcePack = useEditorStore((s) => s.resourcePack);
 
-  const layers = useEditorStore((s) => s.layers);
-  const activeLayerId = useEditorStore((s) => s.activeLayerId);
-  const layerFeatures = useEditorStore((s) => s.layerFeatures);
   const selectedFeatureId = useEditorStore((s) => s.selectedFeatureId);
-  const updateParametricFeature = useEditorStore(
-    (s) => s.updateParametricFeature
-  );
   const activeDatumId = useEditorStore((s) => s.activeDatumId);
   const datums = useEditorStore((s) => s.datums);
   const prefabs = useEditorStore((s) => s.prefabs);
@@ -105,7 +89,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
   const toggleClipboardMirrorX = useEditorStore((s) => s.toggleClipboardMirrorX);
   const toggleClipboardMirrorZ = useEditorStore((s) => s.toggleClipboardMirrorZ);
 
-  const [rightTab, setRightTab] = useState<"blocks" | "prefabs" | "refs">("blocks");
+  const rightPanelTab = useEditorStore((s) => s.rightPanelTab);
+  const setRightPanelTab = useEditorStore((s) => s.setRightPanelTab);
   const [show2DOptions, setShow2DOptions] = useState(false);
   const [newPrefabName, setNewPrefabName] = useState("");
   const [search, setSearch] = useState("");
@@ -154,14 +139,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
     }
   };
 
-  const activeLayer = layers.find((l) => l.id === activeLayerId);
-  const selectedFeature =
-    activeLayer?.kind === "parametric" && selectedFeatureId
-      ? (layerFeatures[activeLayer.id] ?? []).find(
-          (f) => f.id === selectedFeatureId
-        ) ?? null
-      : null;
-
   const allBlocks = useMemo(() => {
     void catalogRevision;
     return getAllBlocks();
@@ -191,25 +168,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
     [filteredBlocks, visibleLimit]
   );
 
-  const tools: {
-    id: CadTool;
-    label: string;
-    keyHint: string;
-    danger?: boolean;
-    accent?: "amber" | "violet";
-    icon: React.ReactNode;
-  }[] = [
-    { id: "brush", label: "画笔", keyHint: "B", icon: <Pencil className="w-3.5 h-3.5" /> },
-    { id: "line", label: "直线", keyHint: "L", icon: <Minus className="w-3.5 h-3.5 -rotate-45" /> },
-    { id: "rect", label: "矩形", keyHint: "R", icon: <Square className="w-3.5 h-3.5" /> },
-    { id: "circle", label: "圆", keyHint: "C", icon: <Circle className="w-3.5 h-3.5" /> },
-    { id: "select", label: "框选", keyHint: "M", accent: "amber", icon: <MousePointerSquareDashed className="w-3.5 h-3.5" /> },
-    { id: "eyedropper", label: "吸管", keyHint: "I", icon: <Pipette className="w-3.5 h-3.5" /> },
-    { id: "eraser", label: "橡皮", keyHint: "E", danger: true, icon: <Eraser className="w-3.5 h-3.5" /> },
-    { id: "box_erase", label: "框选删", keyHint: "X", danger: true, icon: <SquareDashed className="w-3.5 h-3.5" /> },
-    { id: "paste", label: "粘贴", keyHint: "Ctrl+V", accent: "violet", icon: <ClipboardPaste className="w-3.5 h-3.5" /> },
-  ];
-
   const activeDef = getBlockDef(selectedBlockId);
   const hasBlockStateControls =
     activeDef.shape === "stairs" ||
@@ -224,331 +182,12 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
 
   return (
     <aside className="w-68 bg-[#0f172a] border-l border-slate-800 flex flex-col shrink-0 overflow-hidden">
-      {/* ===== Parametric Feature Inspector (when a SolidWorks Feature is selected) ===== */}
-      {selectedFeature && activeLayer ? (
-        <div className="p-2.5 border-b border-violet-500/40 bg-[#14132d] space-y-2 text-xs max-h-[54%] overflow-y-auto">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1 font-semibold text-violet-300">
-              <Cpu className="w-3.5 h-3.5" />
-              <span>参数化特征编辑器</span>
-            </span>
-            <button
-              onClick={() =>
-                updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                  blockState: useEditorStore.getState().getActiveBlockState(),
-                })
-              }
-              className="px-1.5 py-0.5 rounded bg-sky-600/30 hover:bg-sky-600/50 border border-sky-400/40 text-[10px] text-sky-200"
-            >
-              套用当前方块
-            </button>
-          </div>
-
-          <input
-            value={selectedFeature.name}
-            onChange={(e) =>
-              updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                name: e.target.value,
-              })
-            }
-            className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-slate-100 outline-none focus:border-violet-400"
-          />
-
-          {/* Operation & Shape */}
-          <div className="grid grid-cols-2 gap-1.5">
-            <select
-              value={selectedFeature.operation}
-              onChange={(e) =>
-                updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                  operation: e.target.value as FeatureOperation,
-                })
-              }
-              className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px]"
-            >
-              <option value="extrude">拉伸凸台 (Extrude)</option>
-              <option value="extrude_cut">拉伸切除 (Cut)</option>
-            </select>
-            <select
-              value={selectedFeature.shape}
-              onChange={(e) =>
-                updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                  shape: e.target.value as FeatureShape,
-                })
-              }
-              className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[11px]"
-            >
-              <option value="rect">矩形轮廓</option>
-              <option value="circle">圆形轮廓</option>
-              <option value="line">直线轮廓</option>
-            </select>
-          </div>
-
-          {/* Datum Axis & Offset + Extrude Height */}
-          <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-            <div>
-              <label className="text-[10px] text-slate-400">基准轴</label>
-              <select
-                value={selectedFeature.datumAxis}
-                onChange={(e) =>
-                  updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                    datumAxis: e.target.value as DatumAxis,
-                  })
-                }
-                className="w-full bg-slate-950 border border-slate-700 rounded px-1 py-0.5"
-              >
-                <option value="Y">Y 水平</option>
-                <option value="Z">Z 正面</option>
-                <option value="X">X 侧面</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-400">面偏移</label>
-              <input
-                type="number"
-                value={selectedFeature.datumOffset}
-                onChange={(e) =>
-                  updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                    datumOffset: Number(e.target.value),
-                  })
-                }
-                className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 font-mono"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] text-slate-400">拉伸高度</label>
-              <input
-                type="number"
-                value={selectedFeature.extrudeHeight}
-                onChange={(e) =>
-                  updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                    extrudeHeight: Number(e.target.value) || 1,
-                  })
-                }
-                className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 font-mono text-sky-300"
-              />
-            </div>
-          </div>
-
-          {/* Shape Parameters */}
-          {selectedFeature.shape === "circle" ? (
-            <div className="space-y-1.5 bg-slate-950/60 p-2 rounded border border-slate-800">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-slate-400">圆半径 Radius</span>
-                <span className="font-mono text-violet-300 font-semibold">
-                  {selectedFeature.radius} 格
-                </span>
-              </div>
-              <input
-                type="range"
-                min={1}
-                max={24}
-                value={selectedFeature.radius}
-                onChange={(e) =>
-                  updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                    radius: Number(e.target.value),
-                  })
-                }
-                className="w-full accent-violet-400"
-              />
-              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                <label className="flex items-center gap-1">
-                  <span className="text-slate-400">中心U</span>
-                  <input
-                    type="number"
-                    value={selectedFeature.cu}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        cu: Number(e.target.value),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono"
-                  />
-                </label>
-                <label className="flex items-center gap-1">
-                  <span className="text-slate-400">中心V</span>
-                  <input
-                    type="number"
-                    value={selectedFeature.cv}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        cv: Number(e.target.value),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono"
-                  />
-                </label>
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-4 gap-1 bg-slate-950/60 p-1.5 rounded border border-slate-800 text-[10px]">
-              {(["u0", "v0", "u1", "v1"] as const).map((field) => (
-                <label key={field}>
-                  <span className="text-slate-400 block uppercase">{field}</span>
-                  <input
-                    type="number"
-                    value={selectedFeature[field]}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        [field]: Number(e.target.value),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono"
-                  />
-                </label>
-              ))}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={selectedFeature.filled}
-                onChange={(e) =>
-                  updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                    filled: e.target.checked,
-                  })
-                }
-                className="accent-violet-400"
-              />
-              <span className="text-slate-300">实心填充</span>
-            </label>
-            <span className="text-[10px] text-slate-400 truncate">
-              材质: {getBlockDef(selectedFeature.blockState).name}
-            </span>
-          </div>
-
-          {/* SolidWorks Linear / Circular Array */}
-          <div className="bg-slate-950/70 p-2 rounded border border-slate-800 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-violet-300 font-medium">阵列模式 (Array)</span>
-              <select
-                value={selectedFeature.arrayMode}
-                onChange={(e) =>
-                  updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                    arrayMode: e.target.value as ArrayMode,
-                  })
-                }
-                className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-[10px]"
-              >
-                <option value="none">无阵列</option>
-                <option value="linear">线性阵列</option>
-                <option value="circular">环形阵列</option>
-              </select>
-            </div>
-
-            {selectedFeature.arrayMode === "linear" && (
-              <div className="grid grid-cols-4 gap-1 text-[10px]">
-                <label>
-                  <span className="text-slate-400 block">数量</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={32}
-                    value={selectedFeature.linearCount}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        linearCount: Math.max(1, Number(e.target.value)),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono"
-                  />
-                </label>
-                <label>
-                  <span className="text-slate-400 block">步距U</span>
-                  <input
-                    type="number"
-                    value={selectedFeature.linearStepU}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        linearStepU: Number(e.target.value),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono"
-                  />
-                </label>
-                <label>
-                  <span className="text-slate-400 block">步距V</span>
-                  <input
-                    type="number"
-                    value={selectedFeature.linearStepV}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        linearStepV: Number(e.target.value),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono"
-                  />
-                </label>
-                <label>
-                  <span className="text-slate-400 block">层距</span>
-                  <input
-                    type="number"
-                    value={selectedFeature.linearStepDepth}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        linearStepDepth: Number(e.target.value),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono"
-                  />
-                </label>
-              </div>
-            )}
-
-            {selectedFeature.arrayMode === "circular" && (
-              <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                <label>
-                  <span className="text-slate-400 block">份数 (360°)</span>
-                  <input
-                    type="number"
-                    min={2}
-                    max={36}
-                    value={selectedFeature.circularCount}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        circularCount: Math.max(2, Number(e.target.value)),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono text-violet-300"
-                  />
-                </label>
-                <label>
-                  <span className="text-slate-400 block">中心U</span>
-                  <input
-                    type="number"
-                    value={selectedFeature.circularCenterU}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        circularCenterU: Number(e.target.value),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono"
-                  />
-                </label>
-                <label>
-                  <span className="text-slate-400 block">中心V</span>
-                  <input
-                    type="number"
-                    value={selectedFeature.circularCenterV}
-                    onChange={(e) =>
-                      updateParametricFeature(activeLayer.id, selectedFeature.id, {
-                        circularCenterV: Number(e.target.value),
-                      })
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded px-1 py-0.5 font-mono"
-                  />
-                </label>
-              </div>
-            )}
-          </div>
-        </div>
-      ) : viewLayout !== "3d" ? (
-        /* ===== Compact 2D CAD Tools (Auto-hidden in pure 3D mode!) ===== */
-        <div className="px-2.5 py-2 border-b border-slate-800 space-y-1.5">
+      {/* ===== Compact 2D Sketch Options Bar (Tools are on top CommandRibbon) ===== */}
+      {viewLayout !== "3d" && rightPanelTab !== "feature" && (
+        <div className="px-2.5 py-1.5 border-b border-slate-800 space-y-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-slate-400">
-              2D 草图工具
+              2D 画布选项
             </span>
             <button
               onClick={() => setShow2DOptions((v) => !v)}
@@ -561,34 +200,6 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
             >
               拉伸{toolOptions.extrudeHeight > 0 ? `+${toolOptions.extrudeHeight}` : toolOptions.extrudeHeight}·{toolOptions.filled ? "实心" : "空心"} {show2DOptions ? "▴" : "▾"}
             </button>
-          </div>
-          <div className="grid grid-cols-5 gap-1">
-            {tools.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => {
-                  if (t.id === "paste") beginPasteMode();
-                  else setActiveTool(t.id);
-                }}
-                className={`flex flex-col items-center justify-center py-1 rounded text-[10px] border transition ${
-                  activeTool === t.id
-                    ? t.danger
-                      ? "bg-rose-500/25 border-rose-400 text-rose-200 font-medium"
-                      : t.accent === "amber"
-                      ? "bg-amber-500/25 border-amber-400 text-amber-200 font-medium"
-                      : t.accent === "violet"
-                      ? "bg-violet-500/25 border-violet-400 text-violet-200 font-medium"
-                      : "bg-sky-500/25 border-sky-400 text-sky-200 font-medium"
-                    : t.danger
-                    ? "bg-slate-900/70 border-slate-800 text-rose-300/90 hover:bg-rose-950/50 hover:border-rose-500/40"
-                    : "bg-slate-900/70 border-slate-800 text-slate-300 hover:bg-slate-800"
-                }`}
-                title={`${t.label} (${t.keyHint})`}
-              >
-                {t.icon}
-                <span className="mt-0.5 leading-none">{t.label}</span>
-              </button>
-            ))}
           </div>
 
           {/* Selection & Clipboard Action Bar (only visible during 2D select/paste) */}
@@ -831,7 +442,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
             </div>
           )}
         </div>
-      ) : null}
+      )}
 
       {/* ===== BlockState Orientation Bar (Stairs / Slabs / Logs) ===== */}
       {hasBlockStateControls && (
@@ -1049,22 +660,28 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
         </div>
       )}
 
-      {/* ===== Bottom Half Tabs: Blocks / Prefabs / Reference Images ===== */}
+      {/* ===== Bottom Half Tabs: Blocks / Feature / Prefabs / Reference Images ===== */}
       <div className="flex-1 flex flex-col min-h-0">
-        <div className="px-2 pt-1.5 pb-1 border-b border-slate-800 grid grid-cols-3 gap-1 bg-slate-900/60">
+        <div className="px-2 pt-1.5 pb-1 border-b border-slate-800 grid grid-cols-4 gap-1 bg-slate-900/60">
           {(
             [
-              { id: "blocks", label: "方块库" },
-              { id: "prefabs", label: `组件 (${prefabs.length})` },
-              { id: "refs", label: `底图 (${referenceImages.length})` },
-            ] as { id: "blocks" | "prefabs" | "refs"; label: string }[]
+              { id: "blocks", label: "方块" },
+              {
+                id: "feature",
+                label: selectedFeatureId ? "特征●" : "特征",
+              },
+              { id: "prefabs", label: `组件(${prefabs.length})` },
+              { id: "refs", label: `底图(${referenceImages.length})` },
+            ] as { id: RightPanelTab; label: string }[]
           ).map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setRightTab(tab.id)}
+              onClick={() => setRightPanelTab(tab.id)}
               className={`py-1 rounded text-[11px] font-medium transition ${
-                rightTab === tab.id
-                  ? "bg-sky-500/25 text-sky-200 border border-sky-400/50"
+                rightPanelTab === tab.id
+                  ? tab.id === "feature"
+                    ? "bg-violet-500/25 text-violet-200 border border-violet-400/50"
+                    : "bg-sky-500/25 text-sky-200 border border-sky-400/50"
                   : "text-slate-400 hover:text-slate-200 border border-transparent"
               }`}
             >
@@ -1073,7 +690,11 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
           ))}
         </div>
 
-        {rightTab === "blocks" && (
+        {rightPanelTab === "feature" && (
+          <FeaturePropertyPanel composite={composite} />
+        )}
+
+        {rightPanelTab === "blocks" && (
           <>
             <div className="px-2.5 pt-2 pb-1.5 border-b border-slate-800/80 space-y-1.5">
               <div className="flex items-center justify-between gap-1">
@@ -1223,7 +844,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
           </>
         )}
 
-        {rightTab === "prefabs" && (
+        {rightPanelTab === "prefabs" && (
           <div className="flex-1 flex flex-col min-h-0 p-2 space-y-2 text-xs">
             <div className="flex items-center gap-1">
               <input
@@ -1305,7 +926,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({ composite }) => {
           </div>
         )}
 
-        {rightTab === "refs" && (
+        {rightPanelTab === "refs" && (
           <div className="flex-1 flex flex-col min-h-0 p-2 space-y-2 text-xs">
             <button
               onClick={handleImportRefImage}

@@ -3,17 +3,29 @@ import { getBlockDef, normalizeBlockIdForDataVersion } from "./blocks";
 import { parseBlockState } from "./blockStates";
 import { DatumAxis, DatumPlane, Vec3i } from "./datum";
 import {
+  ArchStyle as SketchArchStyle,
   ArrayMode,
+  BevelEdges,
+  BevelMode,
   FeatureOperation,
   FeatureShape,
+  LoftEasing,
+  MirrorMode,
   ParametricFeature,
+  PatternMode,
+  RoofCurvePreset,
+  RoofLayout,
   createDefaultFeature,
 } from "./parametric";
 import { createPrefabFromVoxelMap } from "./prefabs";
 import {
   extrudePlanePoints,
+  rasterizeArch,
+  rasterizeBezierCurve,
   rasterizeCircle,
+  rasterizeEllipse,
   rasterizeLine,
+  rasterizePolygon,
   rasterizeRect,
 } from "./sketchAlgorithms";
 import {
@@ -152,7 +164,7 @@ async function runSingleTool(
           layers: store.layers.map((l) => ({
             id: l.id,
             name: l.name,
-            kind: l.kind ?? "voxel",
+            kind: "unified",
             visible: l.visible,
             locked: l.locked,
             ghostXRay: l.ghostXRay,
@@ -218,7 +230,7 @@ async function runSingleTool(
     case "create_layer": {
       const name = typeof args.name === "string" ? args.name : undefined;
       const blendMode = (args.blendMode as BlendMode) || "overwrite";
-      const kind = (args.kind as LayerKind) || "voxel";
+      const kind = (args.kind as LayerKind) || "unified";
       store.addLayer(name, blendMode, kind);
       const next = useEditorStore.getState();
       if (typeof args.maskTargetBlock === "string" && blendMode === "mask_replace") {
@@ -264,20 +276,8 @@ async function runSingleTool(
       const layer = store.layers.find((l) => l.id === layerId);
       if (!layer) return { ok: false, error: `找不到图层: ${layerId}` };
       if (layer.locked) return { ok: false, error: `图层「${layer.name}」已锁定，AI 无权修改` };
-      if (layer.kind !== "parametric") {
-        return {
-          ok: false,
-          error: `图层「${layer.name}」不是参数化图层，请先用 create_layer(kind="parametric") 创建参数化图层`,
-        };
-      }
 
-      const featureId = typeof args.featureId === "string" ? args.featureId : null;
-      const existingList = store.layerFeatures[layerId] ?? [];
-      const existing = featureId
-        ? existingList.find((f) => f.id === featureId)
-        : null;
-
-      if (existing) {
+      const buildFeaturePatch = (): Partial<ParametricFeature> => {
         const patch: Partial<ParametricFeature> = {};
         if (typeof args.name === "string") patch.name = args.name;
         if (typeof args.enabled === "boolean") patch.enabled = args.enabled;
@@ -293,9 +293,17 @@ async function runSingleTool(
         if (args.cv !== undefined) patch.cv = Number(args.cv);
         if (args.radius !== undefined) patch.radius = Number(args.radius);
         if (typeof args.evenCenter === "boolean") patch.evenCenter = args.evenCenter;
+        if (args.rx !== undefined) patch.rx = Number(args.rx);
+        if (args.rv !== undefined) patch.rv = Number(args.rv);
+        if (args.polygonSides !== undefined) patch.polygonSides = Number(args.polygonSides);
+        if (args.polygonRotation !== undefined) patch.polygonRotation = Number(args.polygonRotation);
+        if (typeof args.archStyle === "string") patch.archStyle = args.archStyle as SketchArchStyle;
+        if (args.ctrlU !== undefined) patch.ctrlU = Number(args.ctrlU);
+        if (args.ctrlV !== undefined) patch.ctrlV = Number(args.ctrlV);
         if (typeof args.filled === "boolean") patch.filled = args.filled;
         if (args.extrudeHeight !== undefined) patch.extrudeHeight = Number(args.extrudeHeight);
         if (typeof args.blockState === "string") patch.blockState = args.blockState;
+        if (args.draftPerStep !== undefined) patch.draftPerStep = Number(args.draftPerStep);
         if (typeof args.arrayMode === "string") patch.arrayMode = args.arrayMode as ArrayMode;
         if (args.linearCount !== undefined) patch.linearCount = Number(args.linearCount);
         if (args.linearStepU !== undefined) patch.linearStepU = Number(args.linearStepU);
@@ -304,8 +312,58 @@ async function runSingleTool(
         if (args.circularCount !== undefined) patch.circularCount = Number(args.circularCount);
         if (args.circularCenterU !== undefined) patch.circularCenterU = Number(args.circularCenterU);
         if (args.circularCenterV !== undefined) patch.circularCenterV = Number(args.circularCenterV);
+        if (typeof args.revolveAxis === "string") patch.revolveAxis = args.revolveAxis as DatumAxis;
+        if (args.revolveCenterA !== undefined) patch.revolveCenterA = Number(args.revolveCenterA);
+        if (args.revolveCenterB !== undefined) patch.revolveCenterB = Number(args.revolveCenterB);
+        if (args.revolveAngleDeg !== undefined) patch.revolveAngleDeg = Number(args.revolveAngleDeg);
+        if (typeof args.loftTopShape === "string") patch.loftTopShape = args.loftTopShape as FeatureShape;
+        if (args.loftTopScale !== undefined) patch.loftTopScale = Number(args.loftTopScale);
+        if (args.loftTopOffsetU !== undefined) patch.loftTopOffsetU = Number(args.loftTopOffsetU);
+        if (args.loftTopOffsetV !== undefined) patch.loftTopOffsetV = Number(args.loftTopOffsetV);
+        if (typeof args.loftEasing === "string") patch.loftEasing = args.loftEasing as LoftEasing;
+        if (typeof args.sweepProfileShape === "string") {
+          patch.sweepProfileShape = args.sweepProfileShape as "rect" | "circle" | "arch" | "polygon";
+        }
+        if (args.sweepProfileRadius !== undefined) patch.sweepProfileRadius = Number(args.sweepProfileRadius);
+        if (args.sweepRise !== undefined) patch.sweepRise = Number(args.sweepRise);
+        if (typeof args.roofLayout === "string") patch.roofLayout = args.roofLayout as RoofLayout;
+        if (typeof args.roofCurvePreset === "string") patch.roofCurvePreset = args.roofCurvePreset as RoofCurvePreset;
+        if (args.roofCurvature !== undefined) patch.roofCurvature = Number(args.roofCurvature);
+        if (args.roofCornerLift !== undefined) patch.roofCornerLift = Number(args.roofCornerLift);
+        if (args.roofBezierCtrlT !== undefined) patch.roofBezierCtrlT = Number(args.roofBezierCtrlT);
+        if (args.roofBezierCtrlH !== undefined) patch.roofBezierCtrlH = Number(args.roofBezierCtrlH);
+        if (args.roofThickness !== undefined) patch.roofThickness = Number(args.roofThickness);
+        if (typeof args.roofRidgeBlock === "string") patch.roofRidgeBlock = args.roofRidgeBlock;
+        if (typeof args.roofAutoStairs === "boolean") patch.roofAutoStairs = args.roofAutoStairs;
+        if (args.shellThickness !== undefined) patch.shellThickness = Number(args.shellThickness);
+        if (typeof args.shellOpenBottom === "boolean") patch.shellOpenBottom = args.shellOpenBottom;
+        if (typeof args.shellOpenTop === "boolean") patch.shellOpenTop = args.shellOpenTop;
+        if (typeof args.shellOpenSides === "boolean") patch.shellOpenSides = args.shellOpenSides;
+        if (typeof args.bevelMode === "string") patch.bevelMode = args.bevelMode as BevelMode;
+        if (args.bevelRadius !== undefined) patch.bevelRadius = Number(args.bevelRadius);
+        if (typeof args.bevelEdges === "string") patch.bevelEdges = args.bevelEdges as BevelEdges;
+        if (typeof args.mirrorMode === "string") patch.mirrorMode = args.mirrorMode as MirrorMode;
+        if (args.mirrorCenterX !== undefined) patch.mirrorCenterX = Number(args.mirrorCenterX);
+        if (args.mirrorCenterZ !== undefined) patch.mirrorCenterZ = Number(args.mirrorCenterZ);
+        if (typeof args.patternMode === "string") patch.patternMode = args.patternMode as PatternMode;
+        if (args.patternCount !== undefined) patch.patternCount = Number(args.patternCount);
+        if (args.patternStepX !== undefined) patch.patternStepX = Number(args.patternStepX);
+        if (args.patternStepY !== undefined) patch.patternStepY = Number(args.patternStepY);
+        if (args.patternStepZ !== undefined) patch.patternStepZ = Number(args.patternStepZ);
+        if (args.patternCenterX !== undefined) patch.patternCenterX = Number(args.patternCenterX);
+        if (args.patternCenterZ !== undefined) patch.patternCenterZ = Number(args.patternCenterZ);
+        if (typeof args.patternAutoRotate === "boolean") patch.patternAutoRotate = args.patternAutoRotate;
+        return patch;
+      };
 
-        store.updateParametricFeature(layerId, existing.id, patch);
+      const featureId = typeof args.featureId === "string" ? args.featureId : null;
+      const existingList = store.layerFeatures[layerId] ?? [];
+      const existing = featureId
+        ? existingList.find((f) => f.id === featureId)
+        : null;
+
+      if (existing) {
+        store.updateParametricFeature(layerId, existing.id, buildFeaturePatch());
         return {
           ok: true,
           data: { action: "updated", featureId: existing.id },
@@ -330,30 +388,29 @@ async function runSingleTool(
           : "minecraft:stone_bricks",
         ((args.operation as FeatureOperation) || "extrude")
       );
-      if (typeof args.name === "string") feat.name = args.name;
-      if (args.u0 !== undefined) feat.u0 = Number(args.u0);
-      if (args.v0 !== undefined) feat.v0 = Number(args.v0);
-      if (args.u1 !== undefined) feat.u1 = Number(args.u1);
-      if (args.v1 !== undefined) feat.v1 = Number(args.v1);
-      if (args.cu !== undefined) feat.cu = Number(args.cu);
-      if (args.cv !== undefined) feat.cv = Number(args.cv);
-      if (args.radius !== undefined) feat.radius = Number(args.radius);
-      if (typeof args.evenCenter === "boolean") feat.evenCenter = args.evenCenter;
-      if (typeof args.filled === "boolean") feat.filled = args.filled;
-      if (args.extrudeHeight !== undefined) feat.extrudeHeight = Number(args.extrudeHeight);
-      if (typeof args.arrayMode === "string") feat.arrayMode = args.arrayMode as ArrayMode;
-      if (args.linearCount !== undefined) feat.linearCount = Number(args.linearCount);
-      if (args.linearStepU !== undefined) feat.linearStepU = Number(args.linearStepU);
-      if (args.linearStepV !== undefined) feat.linearStepV = Number(args.linearStepV);
-      if (args.linearStepDepth !== undefined) feat.linearStepDepth = Number(args.linearStepDepth);
-      if (args.circularCount !== undefined) feat.circularCount = Number(args.circularCount);
-      if (args.circularCenterU !== undefined) feat.circularCenterU = Number(args.circularCenterU);
-      if (args.circularCenterV !== undefined) feat.circularCenterV = Number(args.circularCenterV);
+      Object.assign(feat, buildFeaturePatch());
 
       store.addParametricFeature(layerId, feat);
       return {
         ok: true,
         data: { action: "created", featureId: feat.id, name: feat.name },
+      };
+    }
+
+    case "bake_layer_features": {
+      const layerId =
+        typeof args.layerId === "string" ? args.layerId : store.activeLayerId;
+      const layer = store.layers.find((l) => l.id === layerId);
+      if (!layer) return { ok: false, error: `找不到图层: ${layerId}` };
+      if (layer.locked) return { ok: false, error: `图层「${layer.name}」已锁定` };
+      store.bakeLayerFeatures(layerId);
+      const next = useEditorStore.getState();
+      return {
+        ok: true,
+        data: {
+          layerId,
+          bakedBlocks: Object.keys(next.layerVoxels[layerId] ?? {}).length,
+        },
       };
     }
 
@@ -363,12 +420,6 @@ async function runSingleTool(
       const layer = store.layers.find((l) => l.id === layerId);
       if (!layer) return { ok: false, error: `找不到图层: ${layerId}` };
       if (layer.locked) return { ok: false, error: `图层「${layer.name}」已锁定，AI 无权修改` };
-      if (layer.kind === "parametric") {
-        return {
-          ok: false,
-          error: `图层「${layer.name}」是参数化图层，请改用 add_or_update_feature`,
-        };
-      }
 
       store.setActiveLayer(layerId);
 
@@ -399,6 +450,39 @@ async function runSingleTool(
           Number(args.cv ?? 0),
           Number(args.radius ?? 4),
           evenCenter,
+          filled
+        );
+      } else if (shape === "ellipse") {
+        pts2D = rasterizeEllipse(
+          Number(args.cu ?? 0),
+          Number(args.cv ?? 0),
+          Number(args.rx ?? args.radius ?? 6),
+          Number(args.rv ?? 4),
+          filled
+        );
+      } else if (shape === "polygon") {
+        pts2D = rasterizePolygon(
+          Number(args.cu ?? 0),
+          Number(args.cv ?? 0),
+          Number(args.radius ?? 5),
+          Number(args.polygonSides ?? 6),
+          Number(args.polygonRotation ?? 0),
+          filled
+        );
+      } else if (shape === "arch") {
+        pts2D = rasterizeArch(
+          Number(args.u0 ?? -3),
+          Number(args.v0 ?? 0),
+          Number(args.u1 ?? 3),
+          Number(args.v1 ?? 5),
+          (args.archStyle as SketchArchStyle) || "semicircle",
+          filled
+        );
+      } else if (shape === "bezier") {
+        pts2D = rasterizeBezierCurve(
+          { u: Number(args.u0 ?? -4), v: Number(args.v0 ?? 0) },
+          { u: Number(args.ctrlU ?? 0), v: Number(args.ctrlV ?? 5) },
+          { u: Number(args.u1 ?? 4), v: Number(args.v1 ?? 0) },
           filled
         );
       } else {
@@ -442,12 +526,6 @@ async function runSingleTool(
       const layer = store.layers.find((l) => l.id === layerId);
       if (!layer) return { ok: false, error: `找不到图层: ${layerId}` };
       if (layer.locked) return { ok: false, error: `图层「${layer.name}」已锁定，AI 无权修改` };
-      if (layer.kind === "parametric") {
-        return {
-          ok: false,
-          error: `图层「${layer.name}」是参数化图层，不能直接写入散碎体素`,
-        };
-      }
 
       const blocks = Array.isArray(args.blocks) ? args.blocks : [];
       if (blocks.length === 0) {

@@ -13,8 +13,12 @@ import { registerViewport2DCapture } from "../core/viewportCapture";
 import {
   applySymmetry2D,
   extrudePlanePoints,
+  rasterizeArch,
+  rasterizeBezierCurve,
   rasterizeCircle,
+  rasterizeEllipse,
   rasterizeLine,
+  rasterizePolygon,
   rasterizeRect,
 } from "../core/sketchAlgorithms";
 import { CompositeWorld, coordKey, parseCoordKey } from "../core/voxelEngine";
@@ -223,6 +227,49 @@ export const Viewport2D: React.FC<Viewport2DProps> = ({ composite }) => {
           toolOptions.evenCenter,
           toolOptions.filled
         );
+      } else if (activeTool === "ellipse") {
+        raw = rasterizeEllipse(
+          dragStart.u,
+          dragStart.v,
+          Math.abs(dragCurrent.u - dragStart.u),
+          Math.abs(dragCurrent.v - dragStart.v),
+          toolOptions.filled
+        );
+      } else if (activeTool === "polygon") {
+        const radius = Math.max(
+          1,
+          Math.round(Math.hypot(dragCurrent.u - dragStart.u, dragCurrent.v - dragStart.v))
+        );
+        raw = rasterizePolygon(
+          dragStart.u,
+          dragStart.v,
+          radius,
+          toolOptions.polygonSides,
+          0,
+          toolOptions.filled
+        );
+      } else if (activeTool === "arch") {
+        raw = rasterizeArch(
+          dragStart.u,
+          dragStart.v,
+          dragCurrent.u,
+          dragCurrent.v,
+          toolOptions.archStyle,
+          toolOptions.filled
+        );
+      } else if (activeTool === "bezier") {
+        const midU = (dragStart.u + dragCurrent.u) / 2;
+        const midV = (dragStart.v + dragCurrent.v) / 2;
+        const du = dragCurrent.u - dragStart.u;
+        const dv = dragCurrent.v - dragStart.v;
+        const len = Math.max(1, Math.hypot(du, dv));
+        const sign = shiftHeld ? -1 : 1;
+        const bulge = toolOptions.bezierBulge * sign;
+        const ctrl = {
+          u: Math.round(midU - (dv / len) * bulge),
+          v: Math.round(midV + (du / len) * bulge),
+        };
+        raw = rasterizeBezierCurve(dragStart, ctrl, dragCurrent, toolOptions.filled);
       }
       return applySymmetry2D(raw, toolOptions);
     }
@@ -868,16 +915,21 @@ export const Viewport2D: React.FC<Viewport2DProps> = ({ composite }) => {
     const activeLayer = store.layers.find((l) => l.id === store.activeLayerId);
     const activeBlockState = store.getActiveBlockState();
 
-    // If active layer is a SolidWorks Parametric Layer & user drew rect/circle/line,
-    // create a live editable ParametricFeature directly!
+    // When SolidWorks Parametric Sketch mode is enabled on the Ribbon,
+    // drawing 2D primitives creates live editable ParametricFeatures on the unified layer!
     if (
-      activeLayer?.kind === "parametric" &&
+      toolOptions.sketchAsFeature &&
+      activeLayer &&
       !activeLayer.locked &&
       start &&
       curr &&
       (activeTool === "rect" ||
         activeTool === "circle" ||
         activeTool === "line" ||
+        activeTool === "ellipse" ||
+        activeTool === "polygon" ||
+        activeTool === "arch" ||
+        activeTool === "bezier" ||
         activeTool === "box_erase")
     ) {
       const isCut = activeTool === "box_erase" || altErase;
@@ -886,6 +938,14 @@ export const Viewport2D: React.FC<Viewport2DProps> = ({ composite }) => {
           ? "circle"
           : activeTool === "line"
           ? "line"
+          : activeTool === "ellipse"
+          ? "ellipse"
+          : activeTool === "polygon"
+          ? "polygon"
+          : activeTool === "arch"
+          ? "arch"
+          : activeTool === "bezier"
+          ? "bezier"
           : "rect";
       const feat = createDefaultFeature(
         shape,
@@ -900,6 +960,21 @@ export const Viewport2D: React.FC<Viewport2DProps> = ({ composite }) => {
       feat.cu = start.u;
       feat.cv = start.v;
       feat.radius = Math.max(1, Math.round(Math.hypot(curr.u - start.u, curr.v - start.v)));
+      feat.rx = Math.abs(curr.u - start.u);
+      feat.rv = Math.abs(curr.v - start.v);
+      feat.polygonSides = toolOptions.polygonSides;
+      feat.archStyle = toolOptions.archStyle;
+      if (shape === "bezier") {
+        const midU = (start.u + curr.u) / 2;
+        const midV = (start.v + curr.v) / 2;
+        const du = curr.u - start.u;
+        const dv = curr.v - start.v;
+        const len = Math.max(1, Math.hypot(du, dv));
+        const sign = shiftHeldRef.current ? -1 : 1;
+        const bulge = toolOptions.bezierBulge * sign;
+        feat.ctrlU = Math.round(midU - (dv / len) * bulge);
+        feat.ctrlV = Math.round(midV + (du / len) * bulge);
+      }
       feat.evenCenter = toolOptions.evenCenter;
       feat.filled = isCut ? true : toolOptions.filled;
       feat.extrudeHeight = toolOptions.extrudeHeight;
@@ -943,6 +1018,49 @@ export const Viewport2D: React.FC<Viewport2DProps> = ({ composite }) => {
           toolOptions.evenCenter,
           toolOptions.filled
         );
+      } else if (activeTool === "ellipse") {
+        raw2D = rasterizeEllipse(
+          start.u,
+          start.v,
+          Math.abs(curr.u - start.u),
+          Math.abs(curr.v - start.v),
+          toolOptions.filled
+        );
+      } else if (activeTool === "polygon") {
+        const radius = Math.max(
+          1,
+          Math.round(Math.hypot(curr.u - start.u, curr.v - start.v))
+        );
+        raw2D = rasterizePolygon(
+          start.u,
+          start.v,
+          radius,
+          toolOptions.polygonSides,
+          0,
+          toolOptions.filled
+        );
+      } else if (activeTool === "arch") {
+        raw2D = rasterizeArch(
+          start.u,
+          start.v,
+          curr.u,
+          curr.v,
+          toolOptions.archStyle,
+          toolOptions.filled
+        );
+      } else if (activeTool === "bezier") {
+        const midU = (start.u + curr.u) / 2;
+        const midV = (start.v + curr.v) / 2;
+        const du = curr.u - start.u;
+        const dv = curr.v - start.v;
+        const len = Math.max(1, Math.hypot(du, dv));
+        const sign = shiftHeldRef.current ? -1 : 1;
+        const bulge = toolOptions.bezierBulge * sign;
+        const ctrl = {
+          u: Math.round(midU - (dv / len) * bulge),
+          v: Math.round(midV + (du / len) * bulge),
+        };
+        raw2D = rasterizeBezierCurve(start, ctrl, curr, toolOptions.filled);
       }
     }
 
@@ -954,6 +1072,10 @@ export const Viewport2D: React.FC<Viewport2DProps> = ({ composite }) => {
         line: "直线绘制",
         rect: "矩形绘制",
         circle: "圆形绘制",
+        ellipse: "椭圆绘制",
+        polygon: "多边形绘制",
+        arch: "拱门绘制",
+        bezier: "贝塞尔弧绘制",
       };
       const opLabel = altErase ? "Alt 快捷删除" : toolNames[activeTool] ?? "编辑";
 

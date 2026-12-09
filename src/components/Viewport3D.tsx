@@ -11,6 +11,7 @@ import {
   MoreHorizontal,
   PlusSquare,
   RotateCw,
+  Ruler,
   Scan,
   SlidersHorizontal,
   SquareDashedMousePointer,
@@ -56,6 +57,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
   const setViewport3DMode = useEditorStore((s) => s.setViewport3DMode);
   const sliceClip = useEditorStore((s) => s.sliceClip);
   const setSliceClip = useEditorStore((s) => s.setSliceClip);
+  const measurePointA = useEditorStore((s) => s.measurePointA);
+  const measurePointB = useEditorStore((s) => s.measurePointB);
+  const pickMeasurePoint = useEditorStore((s) => s.pickMeasurePoint);
+  const clearMeasure = useEditorStore((s) => s.clearMeasure);
   const selectionBox = useEditorStore((s) => s.selectionBox);
   const selectionKeys = useEditorStore((s) => s.selectionKeys);
   const wandMatchMode = useEditorStore((s) => s.wandMatchMode);
@@ -77,13 +82,17 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
     [datums, activeDatumId]
   );
 
-  // Filter composite voxels when 3D Y-Layer Construction Slice Clipping is active
+  // Filter composite voxels when SolidWorks 3D Section View (X/Y/Z) is active
   const visibleWorld = useMemo<CompositeWorld>(() => {
     if (!sliceClip.enabled) return composite;
     const filtered = new Map(composite.voxels);
+    const axis = sliceClip.axis ?? "Y";
+    const cutoff = axis === "Y" ? sliceClip.offset ?? sliceClip.maxY : sliceClip.offset;
     for (const k of composite.voxels.keys()) {
-      const [, y] = parseCoordKey(k);
-      if (y > sliceClip.maxY) {
+      const [x, y, z] = parseCoordKey(k);
+      const val = axis === "X" ? x : axis === "Z" ? z : y;
+      const hide = sliceClip.invert ? val < cutoff : val > cutoff;
+      if (hide) {
         filtered.delete(k);
       }
     }
@@ -106,6 +115,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
   const gizmoGroupRef = useRef<THREE.Group | null>(null);
   const symmetryGroupRef = useRef<THREE.Group | null>(null);
   const healthHighlightGroupRef = useRef<THREE.Group | null>(null);
+  const measureGroupRef = useRef<THREE.Group | null>(null);
   const cornerAMarkerRef = useRef<THREE.Mesh | null>(null);
   const ambientLightRef = useRef<THREE.AmbientLight | null>(null);
   const dirLightRef = useRef<THREE.DirectionalLight | null>(null);
@@ -145,6 +155,7 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
     viewport3DMode === "select_box" ||
     viewport3DMode === "select_part" ||
     viewport3DMode === "select_plane" ||
+    viewport3DMode === "measure" ||
     isStampOrPasteTool;
 
   // 1. Initialize Three.js scene once
@@ -226,6 +237,10 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
     const healthHighlightGroup = new THREE.Group();
     scene.add(healthHighlightGroup);
     healthHighlightGroupRef.current = healthHighlightGroup;
+
+    const measureGroup = new THREE.Group();
+    scene.add(measureGroup);
+    measureGroupRef.current = measureGroup;
 
     // Corner-A anchor marker for 2-click cross-camera 3D box select
     const cornerAGeom = new THREE.BoxGeometry(1.12, 1.12, 1.12);
@@ -573,7 +588,94 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
       group.add(mesh);
       group.add(border);
     }
-  }, [datums, activeDatumId]);
+
+    // SolidWorks 3D Section Cut Plane visualization
+    if (sliceClip.enabled && sliceClip.showPlane) {
+      const ax = sliceClip.axis ?? "Y";
+      const off = ax === "Y" ? sliceClip.offset ?? sliceClip.maxY : sliceClip.offset;
+      const planePos = off + (sliceClip.invert ? 0 : 1);
+      const secGeom = new THREE.PlaneGeometry(42, 42);
+      const secMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.12,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const secMesh = new THREE.Mesh(secGeom, secMat);
+      const secEdge = new THREE.LineSegments(
+        new THREE.EdgesGeometry(secGeom),
+        new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9 })
+      );
+      if (ax === "Y") {
+        secMesh.rotation.x = -Math.PI / 2;
+        secEdge.rotation.x = -Math.PI / 2;
+        secMesh.position.set(0, planePos, 0);
+        secEdge.position.set(0, planePos, 0);
+      } else if (ax === "Z") {
+        secMesh.position.set(0, 12, planePos);
+        secEdge.position.set(0, 12, planePos);
+      } else {
+        secMesh.rotation.y = Math.PI / 2;
+        secEdge.rotation.y = Math.PI / 2;
+        secMesh.position.set(planePos, 12, 0);
+        secEdge.position.set(planePos, 12, 0);
+      }
+      group.add(secMesh);
+      group.add(secEdge);
+    }
+  }, [datums, activeDatumId, sliceClip]);
+
+  // 5b. Render 3D Measure Ruler endpoints & delta helper lines
+  useEffect(() => {
+    const group = measureGroupRef.current;
+    if (!group) return;
+    while (group.children.length > 0) {
+      const obj = group.children.pop()!;
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    }
+
+    const addSphere = (pt: [number, number, number], hex: number) => {
+      const g = new THREE.SphereGeometry(0.32, 16, 16);
+      const m = new THREE.MeshBasicMaterial({ color: hex, depthTest: false });
+      const mesh = new THREE.Mesh(g, m);
+      mesh.position.set(pt[0] + 0.5, pt[1] + 0.5, pt[2] + 0.5);
+      mesh.renderOrder = 999;
+      group.add(mesh);
+    };
+
+    if (measurePointA) addSphere(measurePointA, 0x34d399);
+    if (measurePointB) addSphere(measurePointB, 0xfbbf24);
+
+    if (measurePointA && measurePointB) {
+      const pA = new THREE.Vector3(measurePointA[0] + 0.5, measurePointA[1] + 0.5, measurePointA[2] + 0.5);
+      const pB = new THREE.Vector3(measurePointB[0] + 0.5, measurePointB[1] + 0.5, measurePointB[2] + 0.5);
+      const lineGeom = new THREE.BufferGeometry().setFromPoints([pA, pB]);
+      const lineMat = new THREE.LineBasicMaterial({ color: 0x34d399, depthTest: false });
+      const mainLine = new THREE.Line(lineGeom, lineMat);
+      mainLine.renderOrder = 999;
+      group.add(mainLine);
+
+      // Axis-aligned delta helper path A -> (Bx,Ay,Az) -> (Bx,Ay,Bz) -> B
+      const pX = new THREE.Vector3(pB.x, pA.y, pA.z);
+      const pXZ = new THREE.Vector3(pB.x, pA.y, pB.z);
+      const helperGeom = new THREE.BufferGeometry().setFromPoints([pA, pX, pXZ, pB]);
+      const helperMat = new THREE.LineDashedMaterial({
+        color: 0x38bdf8,
+        dashSize: 0.4,
+        gapSize: 0.25,
+        depthTest: false,
+      });
+      const helperLine = new THREE.Line(helperGeom, helperMat);
+      helperLine.computeLineDistances();
+      helperLine.renderOrder = 998;
+      group.add(helperLine);
+    }
+  }, [measurePointA, measurePointB]);
 
   // 6. Render 3D Golden Selection Bounding Box + Interactive RGB 3-Axis Translation Gizmo!
   useEffect(() => {
@@ -1631,7 +1733,16 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
       return;
     }
 
-    // 2. Pick-Face -> Create Datum Plane
+    // 2. Measure Ruler in 3D
+    if (viewport3DMode === "measure") {
+      const hit = raycastTarget(e.clientX, e.clientY, false);
+      if (hit?.hitVoxel) {
+        pickMeasurePoint(hit.hitVoxel);
+      }
+      return;
+    }
+
+    // 2b. Pick-Face -> Create Datum Plane
     if (viewport3DMode === "pick_datum") {
       const hit = raycastTarget(e.clientX, e.clientY, false);
       if (!hit || !hit.hitVoxel) return;
@@ -1794,6 +1905,13 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
       hint: "选面建面：点击方块表面自动创建对齐的基准面",
       accent: "bg-emerald-500/25 border-emerald-400/70 text-emerald-200",
       icon: <Layers2 className="w-4 h-4" />,
+    },
+    {
+      id: "measure",
+      label: "测距尺",
+      hint: "3D测距尺：依次点击两个方块测量 ΔX/ΔY/ΔZ 与直线距离",
+      accent: "bg-emerald-500/25 border-emerald-400/70 text-emerald-200",
+      icon: <Ruler className="w-4 h-4" />,
     },
   ];
 
@@ -2365,10 +2483,62 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
         </div>
       )}
 
-      {/* Bottom-Left Compact 3D Construction Y-Slice Clipping Pill */}
+      {/* Floating 3D Measure Ruler HUD */}
+      {(viewport3DMode === "measure" || measurePointA) && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          className="absolute bottom-12 left-3 bg-slate-950/90 backdrop-blur-xs border border-emerald-500/45 rounded-lg px-3 py-2 text-[11px] shadow-xl space-y-1 max-w-xs"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <span className="flex items-center gap-1 font-semibold text-emerald-300">
+              <Ruler className="w-3.5 h-3.5" />
+              <span>3D 工程测距尺</span>
+            </span>
+            <button
+              onClick={clearMeasure}
+              className="text-[10px] text-slate-400 hover:text-white"
+            >
+              清除
+            </button>
+          </div>
+          {!measurePointA ? (
+            <div className="text-slate-400">请在 3D 场景点击第一个方块 (起点 A)</div>
+          ) : !measurePointB ? (
+            <div className="font-mono text-emerald-200">
+              A({measurePointA.join(", ")}) → 请点击终点 B
+            </div>
+          ) : (
+            (() => {
+              const dx = Math.abs(measurePointB[0] - measurePointA[0]);
+              const dy = Math.abs(measurePointB[1] - measurePointA[1]);
+              const dz = Math.abs(measurePointB[2] - measurePointA[2]);
+              const dist = Math.hypot(dx, dy, dz).toFixed(2);
+              const elev = (
+                (Math.atan2(measurePointB[1] - measurePointA[1], Math.hypot(dx, dz)) * 180) /
+                Math.PI
+              ).toFixed(1);
+              return (
+                <div className="space-y-0.5 font-mono text-[10px]">
+                  <div className="text-slate-300">
+                    A({measurePointA.join(",")}) → B({measurePointB.join(",")})
+                  </div>
+                  <div className="text-sky-300">
+                    ΔX={dx} · ΔY={dy} · ΔZ={dz} (框 {dx + 1}×{dy + 1}×{dz + 1})
+                  </div>
+                  <div className="text-amber-300">
+                    直线距离: {dist} 格 · 仰角: {elev}°
+                  </div>
+                </div>
+              );
+            })()
+          )}
+        </div>
+      )}
+
+      {/* Bottom-Left SolidWorks 3D Section View (X/Y/Z) Bar */}
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="absolute bottom-2.5 left-3 flex items-center gap-2 bg-slate-950/85 backdrop-blur-xs border border-slate-700/80 rounded-full px-2.5 py-1 text-[11px] shadow"
+        className="absolute bottom-2.5 left-3 flex items-center gap-1.5 bg-slate-950/90 backdrop-blur-xs border border-slate-700/80 rounded-full px-2.5 py-1 text-[11px] shadow"
       >
         <label className="flex items-center gap-1.5 text-slate-300 cursor-pointer">
           <input
@@ -2376,42 +2546,107 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ composite, atlas }) => {
             checked={sliceClip.enabled}
             onChange={(e) => {
               const enabled = e.target.checked;
-              const defaultY = composite.bounds ? composite.bounds.maxY : sliceClip.maxY;
+              const ax = sliceClip.axis ?? "Y";
+              const b = composite.bounds;
+              const defaultOff = b
+                ? ax === "X"
+                  ? b.maxX
+                  : ax === "Z"
+                  ? b.maxZ
+                  : b.maxY
+                : sliceClip.offset;
               setSliceClip({
                 enabled,
-                maxY: enabled ? Math.min(sliceClip.maxY, defaultY) : sliceClip.maxY,
+                offset: enabled ? Math.min(sliceClip.offset, defaultOff) : sliceClip.offset,
+                maxY: enabled && ax === "Y" ? Math.min(sliceClip.maxY, defaultOff) : sliceClip.maxY,
               });
             }}
-            className="accent-amber-400"
+            className="accent-cyan-400"
           />
-          <span className={sliceClip.enabled ? "text-amber-300 font-medium" : ""}>
-            剖切
+          <span className={sliceClip.enabled ? "text-cyan-300 font-medium" : ""}>
+            剖面视图
           </span>
         </label>
         {sliceClip.enabled && (
           <>
+            <div className="flex items-center gap-0.5 bg-slate-900 rounded p-0.5 border border-slate-700">
+              {(["X", "Y", "Z"] as DatumAxis[]).map((ax) => (
+                <button
+                  key={ax}
+                  onClick={() => {
+                    const b = composite.bounds;
+                    const mid = b
+                      ? Math.round(
+                          ax === "X"
+                            ? (b.minX + b.maxX) / 2
+                            : ax === "Z"
+                            ? (b.minZ + b.maxZ) / 2
+                            : (b.minY + b.maxY) / 2
+                        )
+                      : 0;
+                    setSliceClip({ axis: ax, offset: mid, maxY: ax === "Y" ? mid : sliceClip.maxY });
+                  }}
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                    (sliceClip.axis ?? "Y") === ax
+                      ? "bg-cyan-500/30 text-cyan-200"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {ax}
+                </button>
+              ))}
+            </div>
             <button
-              onClick={() => setSliceClip({ maxY: sliceClip.maxY - 1 })}
+              onClick={() => setSliceClip({ offset: (sliceClip.offset ?? sliceClip.maxY) - 1 })}
               className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-[10px]"
             >
               -1
             </button>
             <input
               type="range"
-              min={composite.bounds ? composite.bounds.minY : -10}
-              max={composite.bounds ? composite.bounds.maxY : 32}
-              value={sliceClip.maxY}
-              onChange={(e) => setSliceClip({ maxY: Number(e.target.value) })}
-              className="w-24 accent-amber-400"
+              min={
+                composite.bounds
+                  ? (sliceClip.axis ?? "Y") === "X"
+                    ? composite.bounds.minX - 1
+                    : (sliceClip.axis ?? "Y") === "Z"
+                    ? composite.bounds.minZ - 1
+                    : composite.bounds.minY - 1
+                  : -20
+              }
+              max={
+                composite.bounds
+                  ? (sliceClip.axis ?? "Y") === "X"
+                    ? composite.bounds.maxX
+                    : (sliceClip.axis ?? "Y") === "Z"
+                    ? composite.bounds.maxZ
+                    : composite.bounds.maxY
+                  : 32
+              }
+              value={sliceClip.offset ?? sliceClip.maxY}
+              onChange={(e) => setSliceClip({ offset: Number(e.target.value) })}
+              className="w-24 accent-cyan-400"
             />
             <button
-              onClick={() => setSliceClip({ maxY: sliceClip.maxY + 1 })}
+              onClick={() => setSliceClip({ offset: (sliceClip.offset ?? sliceClip.maxY) + 1 })}
               className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-[10px]"
             >
               +1
             </button>
-            <span className="font-mono text-amber-300 text-[10px]">
-              Y≤{sliceClip.maxY}
+            <button
+              onClick={() => setSliceClip({ invert: !sliceClip.invert })}
+              title="反转剖切方向"
+              className={`px-1.5 py-0.5 rounded border text-[10px] ${
+                sliceClip.invert
+                  ? "bg-amber-500/25 border-amber-400 text-amber-200"
+                  : "bg-slate-800 border-slate-700 text-slate-300"
+              }`}
+            >
+              反向
+            </button>
+            <span className="font-mono text-cyan-300 text-[10px]">
+              {sliceClip.axis ?? "Y"}
+              {sliceClip.invert ? "≥" : "≤"}
+              {sliceClip.offset ?? sliceClip.maxY}
             </span>
           </>
         )}

@@ -1,10 +1,15 @@
 import { parseBlockState } from "./blockStates";
-import { CUT_MARKER, ParametricFeature, evaluateParametricLayer } from "./parametric";
+import {
+  CUT_MARKER,
+  ERASE_MARKER,
+  ParametricFeature,
+  evaluateUnifiedLayer,
+} from "./parametric";
 
 export const CHUNK_SIZE = 16;
 
 export type BlendMode = "overwrite" | "fill_air" | "subtract" | "mask_replace";
-export type LayerKind = "voxel" | "parametric";
+export type LayerKind = "unified" | "voxel" | "parametric";
 
 export interface LayerMeta {
   id: string;
@@ -82,15 +87,10 @@ export function compositeLayers(
   for (const layer of layers) {
     if (!layer.visible) continue;
 
-    const map =
-      layer.kind === "parametric"
-        ? evaluateParametricLayer(layerFeatures[layer.id] ?? [])
-        : layerVoxels[layer.id];
-
-    if (!map) continue;
+    const map = evaluateUnifiedLayer(layerVoxels[layer.id], layerFeatures[layer.id]);
 
     for (const [k, stateStr] of Object.entries(map)) {
-      if (!stateStr || stateStr === "minecraft:air") continue;
+      if (!stateStr || stateStr === "minecraft:air" || stateStr === ERASE_MARKER) continue;
 
       if (stateStr === CUT_MARKER || layer.blendMode === "subtract") {
         voxels.delete(k);

@@ -28,9 +28,11 @@ import {
 import { DEFAULT_DATUMS, DatumAxis, DatumPlane, Vec3i } from "../core/datum";
 import { RenderStyle } from "../core/mesher";
 import {
+  ArchStyle,
   CUT_MARKER,
+  ERASE_MARKER,
   ParametricFeature,
-  evaluateParametricLayer,
+  evaluateUnifiedLayer,
 } from "../core/parametric";
 import {
   BUILTIN_PREFABS,
@@ -58,6 +60,10 @@ export type CadTool =
   | "line"
   | "rect"
   | "circle"
+  | "ellipse"
+  | "polygon"
+  | "arch"
+  | "bezier"
   | "eyedropper"
   | "prefab"
   | "select"
@@ -71,7 +77,11 @@ export type Viewport3DMode =
   | "select_box"
   | "select_part"
   | "select_plane"
-  | "pick_datum";
+  | "pick_datum"
+  | "measure";
+
+export type RibbonTab = "sketch" | "features" | "roof" | "modify" | "evaluate";
+export type RightPanelTab = "blocks" | "feature" | "prefabs" | "refs";
 
 export type LightingPreset = "day" | "sunset" | "night";
 export type WandMatchMode = "connected" | "same_material";
@@ -144,6 +154,10 @@ export interface ToolOptions {
   orthoLock: boolean;
   eraseAllVisibleLayers: boolean;
   selectFullDepth: boolean;
+  polygonSides: number;
+  archStyle: ArchStyle;
+  bezierBulge: number;
+  sketchAsFeature: boolean;
 }
 
 export interface VoxelDelta {
@@ -209,6 +223,9 @@ export interface EditorState {
   showPosterModal: boolean;
   showLeftSidebar: boolean;
   showRightSidebar: boolean;
+  activeRibbonTab: RibbonTab;
+  ribbonCollapsed: boolean;
+  rightPanelTab: RightPanelTab;
   statusMessage: string;
 
   // V1.3.0: 3D Real-Time Mirror Symmetry & Health Inspector Highlights
@@ -221,7 +238,16 @@ export interface EditorState {
   selectedPrefabId: string | null;
   prefabRotation: 0 | 1 | 2 | 3;
   referenceImages: ReferenceImage[];
-  sliceClip: { enabled: boolean; maxY: number };
+  sliceClip: {
+    enabled: boolean;
+    axis: DatumAxis;
+    maxY: number;
+    offset: number;
+    invert: boolean;
+    showPlane: boolean;
+  };
+  measurePointA: [number, number, number] | null;
+  measurePointB: [number, number, number] | null;
 
   selectionBox: SelectionBox | null;
   selectionKeys: string[] | null;
@@ -271,11 +297,25 @@ export interface EditorState {
   toggleLeftSidebar: () => void;
   toggleRightSidebar: () => void;
   toggleZenMode: () => void;
+  setActiveRibbonTab: (tab: RibbonTab) => void;
+  toggleRibbonCollapsed: () => void;
+  setRightPanelTab: (tab: RightPanelTab) => void;
   updateSymmetry3D: (patch: Partial<Symmetry3DOptions>) => void;
   setHealthHighlight: (coords: Vec3i[], focusCenter?: Vec3i | null) => void;
   setStatusMessage: (msg: string) => void;
   setResourcePack: (pack: ResourcePackState) => void;
-  setSliceClip: (patch: Partial<{ enabled: boolean; maxY: number }>) => void;
+  setSliceClip: (
+    patch: Partial<{
+      enabled: boolean;
+      axis: DatumAxis;
+      maxY: number;
+      offset: number;
+      invert: boolean;
+      showPlane: boolean;
+    }>
+  ) => void;
+  pickMeasurePoint: (coord: [number, number, number]) => void;
+  clearMeasure: () => void;
 
   // Phase 3: Prefab, Reference Image, and Blueprint Import actions
   selectPrefabForStamp: (prefabId: string) => void;
@@ -392,6 +432,13 @@ export interface EditorState {
   ) => void;
   removeParametricFeature: (layerId: string, featureId: string) => void;
   toggleParametricFeature: (layerId: string, featureId: string) => void;
+  moveParametricFeature: (
+    layerId: string,
+    featureId: string,
+    direction: "up" | "down"
+  ) => void;
+  duplicateParametricFeature: (layerId: string, featureId: string) => void;
+  bakeLayerFeatures: (layerId: string) => void;
   rasterizeParametricLayer: (layerId: string) => void;
 
   // Layer-level CAD geometric transforms (with BlockState orientation mapping)
@@ -495,7 +542,7 @@ function createInitialLayers(): {
       {
         id: "layer-structure",
         name: "结构框架层",
-        kind: "voxel",
+        kind: "unified",
         visible: true,
         locked: false,
         ghostXRay: false,
@@ -504,7 +551,7 @@ function createInitialLayers(): {
       {
         id: "layer-facade",
         name: "外墙与屋顶层",
-        kind: "voxel",
+        kind: "unified",
         visible: true,
         locked: false,
         ghostXRay: false,
@@ -513,7 +560,7 @@ function createInitialLayers(): {
       {
         id: "layer-interior",
         name: "内饰填充层",
-        kind: "voxel",
+        kind: "unified",
         visible: true,
         locked: false,
         ghostXRay: false,
@@ -632,7 +679,7 @@ function makeStarterDemoData(): {
   const paramLayer: LayerMeta = {
     id: "layer-parametric-demo",
     name: "参数化特征层 (门洞切除+柱列)",
-    kind: "parametric",
+    kind: "unified",
     visible: true,
     locked: false,
     ghostXRay: false,
@@ -752,6 +799,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     orthoLock: false,
     eraseAllVisibleLayers: true,
     selectFullDepth: false,
+    polygonSides: 6,
+    archStyle: "semicircle",
+    bezierBulge: 4,
+    sketchAsFeature: false,
   },
 
   viewLayout: "split",
@@ -778,6 +829,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   showPosterModal: false,
   showLeftSidebar: true,
   showRightSidebar: true,
+  activeRibbonTab: "sketch",
+  ribbonCollapsed: false,
+  rightPanelTab: "blocks",
   statusMessage: "就绪 — 可先加载本机 Minecraft 资源包，或直接在基准面上绘制",
 
   symmetry3D: {
@@ -794,7 +848,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   selectedPrefabId: BUILTIN_PREFABS[0].id,
   prefabRotation: 0,
   referenceImages: [],
-  sliceClip: { enabled: false, maxY: 16 },
+  sliceClip: {
+    enabled: false,
+    axis: "Y",
+    maxY: 16,
+    offset: 16,
+    invert: false,
+    showPlane: true,
+  },
+  measurePointA: null,
+  measurePointB: null,
 
   selectionBox: null,
   selectionKeys: null,
@@ -983,6 +1046,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           : "已恢复左右侧边栏",
       };
     }),
+  setActiveRibbonTab: (activeRibbonTab) => set({ activeRibbonTab }),
+  toggleRibbonCollapsed: () =>
+    set((s) => ({ ribbonCollapsed: !s.ribbonCollapsed })),
+  setRightPanelTab: (rightPanelTab) => set({ rightPanelTab }),
   updateSymmetry3D: (patch) =>
     set((s) => ({ symmetry3D: { ...s.symmetry3D, ...patch } })),
   setHealthHighlight: (coords, focusCenter = null) =>
@@ -995,7 +1062,35 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setStatusMessage: (statusMessage) => set({ statusMessage }),
   setResourcePack: (resourcePack) => set({ resourcePack }),
   setSliceClip: (patch) =>
-    set((s) => ({ sliceClip: { ...s.sliceClip, ...patch } })),
+    set((s) => {
+      const next = { ...s.sliceClip, ...patch };
+      if (patch.maxY !== undefined && patch.offset === undefined && next.axis === "Y") {
+        next.offset = patch.maxY;
+      } else if (patch.offset !== undefined && patch.maxY === undefined && next.axis === "Y") {
+        next.maxY = patch.offset;
+      }
+      return { sliceClip: next };
+    }),
+  pickMeasurePoint: (coord) =>
+    set((s) => {
+      if (!s.measurePointA || (s.measurePointA && s.measurePointB)) {
+        return {
+          measurePointA: coord,
+          measurePointB: null,
+          statusMessage: `3D 测距起点 A(${coord[0]}, ${coord[1]}, ${coord[2]}) — 请点击终点 B`,
+        };
+      }
+      const a = s.measurePointA;
+      const dx = Math.abs(coord[0] - a[0]);
+      const dy = Math.abs(coord[1] - a[1]);
+      const dz = Math.abs(coord[2] - a[2]);
+      const dist = Math.hypot(dx, dy, dz).toFixed(2);
+      return {
+        measurePointB: coord,
+        statusMessage: `3D 测距：Δ(${dx}, ${dy}, ${dz}) · 包围盒 ${dx + 1}×${dy + 1}×${dz + 1} · 直线距离 ${dist} 格`,
+      };
+    }),
+  clearMeasure: () => set({ measurePointA: null, measurePointB: null }),
 
   selectPrefabForStamp: (prefabId) =>
     set((s) => {
@@ -1022,13 +1117,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => {
       const layer = s.layers.find((l) => l.id === s.activeLayerId);
       if (!layer) return s;
-      const voxelMap =
-        layer.kind === "parametric"
-          ? evaluateParametricLayer(s.layerFeatures[layer.id] ?? [])
-          : s.layerVoxels[layer.id] ?? {};
+      const voxelMap = evaluateUnifiedLayer(
+        s.layerVoxels[layer.id],
+        s.layerFeatures[layer.id]
+      );
       const cleanMap: Record<string, string> = {};
       for (const [k, v] of Object.entries(voxelMap)) {
-        if (v !== CUT_MARKER) cleanMap[k] = v;
+        if (v !== CUT_MARKER && v !== ERASE_MARKER) cleanMap[k] = v;
       }
       const created = createPrefabFromVoxelMap(name || layer.name, cleanMap);
       if (!created) {
@@ -1056,8 +1151,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const prefab = state.prefabs.find((p) => p.id === state.selectedPrefabId);
     if (!prefab) return;
     const activeLayer = state.layers.find((l) => l.id === state.activeLayerId);
-    if (!activeLayer || activeLayer.locked || activeLayer.kind === "parametric") {
-      set({ statusMessage: "请先选中一个未锁定的体素图层再盖章放置组件" });
+    if (!activeLayer || activeLayer.locked) {
+      set({ statusMessage: "请先选中一个未锁定的图层再盖章放置组件" });
       return;
     }
 
@@ -1370,7 +1465,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const editableLayers = new Map(
       state.layers
         .filter((l) => {
-          if (l.locked || (l.kind ?? "voxel") === "parametric") return false;
+          if (l.locked) return false;
           if (scope === "active_layer") return l.id === state.activeLayerId;
           return l.visible;
         })
@@ -1503,7 +1598,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const keySet = state.selectionKeys ? new Set(state.selectionKeys) : null;
     const editableLayers = new Set(
       state.layers
-        .filter((l) => l.visible && !l.locked && (l.kind ?? "voxel") !== "parametric")
+        .filter((l) => l.visible && !l.locked)
         .map((l) => l.id)
     );
 
@@ -1624,12 +1719,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   applyGeneratedVoxels: (voxels, label = "参数化构件生成", createNewLayerName) => {
     if (voxels.length === 0) return 0;
     if (createNewLayerName && createNewLayerName.trim()) {
-      get().addLayer(createNewLayerName.trim(), "overwrite", "voxel");
+      get().addLayer(createNewLayerName.trim(), "overwrite", "unified");
     }
     const state = get();
     const activeLayer = state.layers.find((l) => l.id === state.activeLayerId);
-    if (!activeLayer || activeLayer.locked || activeLayer.kind === "parametric") {
-      set({ statusMessage: "当前激活图层已锁定或为参数化图层，请切换或新建体素图层" });
+    if (!activeLayer || activeLayer.locked) {
+      set({ statusMessage: "当前激活图层已锁定，请切换或解锁图层" });
       return 0;
     }
 
@@ -1674,7 +1769,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const keySet = state.selectionKeys ? new Set(state.selectionKeys) : null;
     const editableLayers = new Map(
       state.layers
-        .filter((l) => l.visible && !l.locked && (l.kind ?? "voxel") !== "parametric")
+        .filter((l) => l.visible && !l.locked)
         .map((l) => [l.id, l])
     );
 
@@ -1775,7 +1870,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const keySet = state.selectionKeys ? new Set(state.selectionKeys) : null;
     const editableLayers = new Map(
       state.layers
-        .filter((l) => l.visible && !l.locked && (l.kind ?? "voxel") !== "parametric")
+        .filter((l) => l.visible && !l.locked)
         .map((l) => [l.id, l])
     );
 
@@ -1906,7 +2001,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const keySet = state.selectionKeys ? new Set(state.selectionKeys) : null;
     const editableLayers = new Set(
       state.layers
-        .filter((l) => l.visible && !l.locked && (l.kind ?? "voxel") !== "parametric")
+        .filter((l) => l.visible && !l.locked)
         .map((l) => l.id)
     );
 
@@ -2044,7 +2139,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
 
     const candidateLayers = state.layers.filter((l) => {
-      if (l.locked || (l.kind ?? "voxel") === "parametric") return false;
+      if (l.locked) return false;
       if (scope === "active_layer") return l.id === state.activeLayerId;
       return l.visible;
     });
@@ -2372,8 +2467,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const state = get();
     if (!state.clipboard || state.clipboard.voxels.length === 0) return;
     const activeLayer = state.layers.find((l) => l.id === state.activeLayerId);
-    if (!activeLayer || activeLayer.locked || activeLayer.kind === "parametric") {
-      set({ statusMessage: "请先选中一个未锁定的体素图层再粘贴" });
+    if (!activeLayer || activeLayer.locked) {
+      set({ statusMessage: "请先选中一个未锁定的图层再粘贴" });
       return;
     }
 
@@ -2549,17 +2644,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     }),
 
-  addLayer: (name, blendMode = "overwrite", kind = "voxel") =>
+  addLayer: (name, blendMode = "overwrite", _kind = "unified") =>
     set((s) => {
       const id = `layer-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-      const defaultName =
-        kind === "parametric"
-          ? `参数化草图层 ${s.layers.length + 1}`
-          : `体素图层 ${s.layers.length + 1}`;
+      const defaultName = `设计图层 ${s.layers.length + 1}`;
       const layer: LayerMeta = {
         id,
         name: name?.trim() || defaultName,
-        kind,
+        kind: "unified",
         visible: true,
         locked: false,
         ghostXRay: false,
@@ -2569,12 +2661,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         layers: [...s.layers, layer],
         activeLayerId: id,
         layerVoxels: { ...s.layerVoxels, [id]: {} },
-        layerFeatures:
-          kind === "parametric"
-            ? { ...s.layerFeatures, [id]: [] }
-            : s.layerFeatures,
+        layerFeatures: { ...s.layerFeatures, [id]: [] },
         selectedFeatureId: null,
-        statusMessage: `已新建${kind === "parametric" ? "参数化" : "体素"}图层：${layer.name}`,
+        statusMessage: `已新建统一设计图层：${layer.name}（同时支持手绘体素与 SolidWorks 参数特征）`,
       };
     }),
 
@@ -2653,7 +2742,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       voxelRevision: s.voxelRevision + 1,
     })),
 
-  setSelectedFeatureId: (selectedFeatureId) => set({ selectedFeatureId }),
+  setSelectedFeatureId: (selectedFeatureId) =>
+    set((s) => ({
+      selectedFeatureId,
+      rightPanelTab: selectedFeatureId ? "feature" : s.rightPanelTab,
+    })),
 
   addParametricFeature: (layerId, feature) =>
     set((s) => {
@@ -2664,8 +2757,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           [layerId]: [...prev, feature],
         },
         selectedFeatureId: feature.id,
+        rightPanelTab: "feature",
         voxelRevision: s.voxelRevision + 1,
-        statusMessage: `已添加参数化特征：${feature.name}（可在右侧随时修改参数）`,
+        statusMessage: `已添加特征「${feature.name}」（可在右侧特征属性栏实时调参）`,
       };
     }),
 
@@ -2713,20 +2807,57 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     }),
 
-  rasterizeParametricLayer: (layerId) =>
+  moveParametricFeature: (layerId, featureId, direction) =>
+    set((s) => {
+      const prev = s.layerFeatures[layerId] ?? [];
+      const idx = prev.findIndex((f) => f.id === featureId);
+      if (idx === -1) return s;
+      const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+      if (targetIdx < 0 || targetIdx >= prev.length) return s;
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, item);
+      return {
+        layerFeatures: { ...s.layerFeatures, [layerId]: next },
+        voxelRevision: s.voxelRevision + 1,
+      };
+    }),
+
+  duplicateParametricFeature: (layerId, featureId) =>
+    set((s) => {
+      const prev = s.layerFeatures[layerId] ?? [];
+      const src = prev.find((f) => f.id === featureId);
+      if (!src) return s;
+      const copy: ParametricFeature = {
+        ...src,
+        id: `feat-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        name: `${src.name} 副本`,
+      };
+      return {
+        layerFeatures: { ...s.layerFeatures, [layerId]: [...prev, copy] },
+        selectedFeatureId: copy.id,
+        rightPanelTab: "feature",
+        voxelRevision: s.voxelRevision + 1,
+        statusMessage: `已复制特征：${copy.name}`,
+      };
+    }),
+
+  bakeLayerFeatures: (layerId) =>
     set((s) => {
       const layer = s.layers.find((l) => l.id === layerId);
-      if (!layer || layer.kind !== "parametric") return s;
-      const evaluated = evaluateParametricLayer(s.layerFeatures[layerId] ?? []);
+      if (!layer) return s;
+      const evaluated = evaluateUnifiedLayer(
+        s.layerVoxels[layerId],
+        s.layerFeatures[layerId]
+      );
       const cleanVoxels: Record<string, string> = {};
       for (const [k, v] of Object.entries(evaluated)) {
-        if (v !== CUT_MARKER) cleanVoxels[k] = v;
+        if (v !== CUT_MARKER && v !== ERASE_MARKER) cleanVoxels[k] = v;
       }
-      const nextFeatures = { ...s.layerFeatures };
-      delete nextFeatures[layerId];
+      const nextFeatures = { ...s.layerFeatures, [layerId]: [] };
       return {
         layers: s.layers.map((l) =>
-          l.id === layerId ? { ...l, kind: "voxel" } : l
+          l.id === layerId ? { ...l, kind: "unified" } : l
         ),
         layerVoxels: {
           ...s.layerVoxels,
@@ -2734,16 +2865,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         },
         layerFeatures: nextFeatures,
         selectedFeatureId: null,
+        rightPanelTab: s.rightPanelTab === "feature" ? "blocks" : s.rightPanelTab,
         voxelRevision: s.voxelRevision + 1,
-        statusMessage: `已将「${layer.name}」栅格化为体素图层（共 ${Object.keys(cleanVoxels).length} 块），可自由手绘微调`,
+        statusMessage: `已将「${layer.name}」的所有特征烘培合并为体素方块（共 ${Object.keys(cleanVoxels).length} 块）`,
       };
     }),
+
+  rasterizeParametricLayer: (layerId) => {
+    get().bakeLayerFeatures(layerId);
+  },
 
   rotateActiveLayerCW: () => {
     const state = get();
     const layer = state.layers.find((l) => l.id === state.activeLayerId);
-    if (!layer || layer.locked || layer.kind === "parametric") {
-      set({ statusMessage: "请选中一个未锁定的体素图层后再执行 90° 旋转" });
+    if (!layer || layer.locked) {
+      set({ statusMessage: "请选中一个未锁定的图层后再执行 90° 旋转" });
       return;
     }
     const oldMap = state.layerVoxels[layer.id] ?? {};
@@ -2783,8 +2919,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   mirrorActiveLayer: (axis) => {
     const state = get();
     const layer = state.layers.find((l) => l.id === state.activeLayerId);
-    if (!layer || layer.locked || layer.kind === "parametric") {
-      set({ statusMessage: "请选中一个未锁定的体素图层后再执行镜像翻转" });
+    if (!layer || layer.locked) {
+      set({ statusMessage: "请选中一个未锁定的图层后再执行镜像翻转" });
       return;
     }
     const oldMap = state.layerVoxels[layer.id] ?? {};
@@ -2838,12 +2974,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!activeLayer) return;
     if (activeLayer.locked) {
       set({ statusMessage: `图层「${activeLayer.name}」已锁定，请先解锁后再绘制` });
-      return;
-    }
-    if (activeLayer.kind === "parametric") {
-      set({
-        statusMessage: `「${activeLayer.name}」是参数化图层：请用矩形/圆/直线工具创建特征，或先点击“栅格化为体素层”`,
-      });
       return;
     }
 
@@ -2901,18 +3031,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         : state.toolOptions.eraseAllVisibleLayers;
 
     const targetLayers = eraseAll
-      ? state.layers.filter(
-          (l) => l.visible && !l.locked && l.kind !== "parametric"
-        )
-      : state.layers.filter(
-          (l) =>
-            l.id === state.activeLayerId &&
-            !l.locked &&
-            l.kind !== "parametric"
-        );
+      ? state.layers.filter((l) => l.visible && !l.locked)
+      : state.layers.filter((l) => l.id === state.activeLayerId && !l.locked);
 
     if (targetLayers.length === 0) {
-      set({ statusMessage: "没有可删除的未锁定体素图层，请先切换或解锁图层" });
+      set({ statusMessage: "没有可删除的未锁定图层，请先切换或解锁图层" });
       return;
     }
 
@@ -2933,17 +3056,39 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     let totalDeleted = 0;
 
     for (const layer of targetLayers) {
-      const currentMap = state.layerVoxels[layer.id];
-      if (!currentMap) continue;
+      const currentMap = state.layerVoxels[layer.id] ?? {};
+      const features = state.layerFeatures[layer.id] ?? [];
+      const hasFeatures = features.some((f) => f.enabled);
+      const featureOnlyMap = hasFeatures ? evaluateUnifiedLayer({}, features) : {};
+      const unifiedMap = hasFeatures
+        ? evaluateUnifiedLayer(currentMap, features)
+        : currentMap;
+
       const deltas: VoxelDelta[] = [];
       let nextMap: Record<string, string> | null = null;
 
       for (const k of coordKeys) {
         const prevBlock = currentMap[k];
-        if (prevBlock === undefined) continue;
+        const existsInFeatureOnly =
+          featureOnlyMap[k] !== undefined &&
+          featureOnlyMap[k] !== CUT_MARKER &&
+          featureOnlyMap[k] !== ERASE_MARKER;
+        const existsInUnified =
+          unifiedMap[k] !== undefined &&
+          unifiedMap[k] !== CUT_MARKER &&
+          unifiedMap[k] !== ERASE_MARKER;
+
+        if (prevBlock === undefined && !existsInUnified) continue;
+        if (prevBlock === ERASE_MARKER) continue;
+
         if (!nextMap) nextMap = { ...currentMap };
-        delete nextMap[k];
-        deltas.push({ key: k, prevBlock, nextBlock: undefined });
+        if (existsInFeatureOnly || (hasFeatures && existsInUnified && prevBlock === undefined)) {
+          nextMap[k] = ERASE_MARKER;
+          deltas.push({ key: k, prevBlock, nextBlock: ERASE_MARKER });
+        } else {
+          delete nextMap[k];
+          deltas.push({ key: k, prevBlock, nextBlock: undefined });
+        }
       }
 
       if (nextMap && deltas.length > 0) {
@@ -2984,21 +3129,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const eraseAll = state.toolOptions.eraseAllVisibleLayers;
     const targetLayers = eraseAll
-      ? state.layers.filter(
-          (l) => l.visible && !l.locked && l.kind !== "parametric"
-        )
-      : state.layers.filter(
-          (l) =>
-            l.id === state.activeLayerId &&
-            !l.locked &&
-            l.kind !== "parametric"
-        );
+      ? state.layers.filter((l) => l.visible && !l.locked)
+      : state.layers.filter((l) => l.id === state.activeLayerId && !l.locked);
 
     const coords: Vec3i[] = [];
     for (const layer of targetLayers) {
-      const map = state.layerVoxels[layer.id];
-      if (!map) continue;
-      for (const k of Object.keys(map)) {
+      const map = evaluateUnifiedLayer(
+        state.layerVoxels[layer.id],
+        state.layerFeatures[layer.id]
+      );
+      for (const [k, val] of Object.entries(map)) {
+        if (val === CUT_MARKER || val === ERASE_MARKER) continue;
         const [x, y, z] = k.split(",").map(Number);
         const onSlice =
           (datum.axis === "Y" && y === datum.offset) ||
@@ -3142,7 +3283,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       mcDataVersion: data.mcDataVersion,
       datums: data.datums.length > 0 ? data.datums : DEFAULT_DATUMS,
       activeDatumId: (data.datums[0] ?? DEFAULT_DATUMS[0]).id,
-      layers: data.layers,
+      layers: data.layers.map((l) => ({ ...l, kind: "unified" })),
       activeLayerId: data.layers[0]?.id ?? "",
       layerVoxels: data.layerVoxels,
       layerFeatures: data.layerFeatures ?? {},
